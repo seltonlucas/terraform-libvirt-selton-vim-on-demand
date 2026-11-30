@@ -53,6 +53,17 @@ class ContextTests(unittest.TestCase):
         result = context.normalize_event("p1", "workflow_dispatch", {"inputs": {"terraform_variables": "config={}", "dispatch_free5gc": "false"}}, run_id="123", run_attempt="1")
         self.assertFalse(result["dispatch_free5gc"])
 
+    def test_guest_provisioning_is_off_unless_explicitly_true(self):
+        base = {"terraform_variables": "config={}"}
+        off = context.normalize_event("p1", "workflow_dispatch", {"inputs": base}, run_id="123", run_attempt="1")
+        self.assertIs(off["provision_guest"], False)
+        for value in [True, "true"]:
+            on = context.normalize_event("p1", "workflow_dispatch", {"inputs": dict(base, provision_guest=value)}, run_id="123", run_attempt="1")
+            self.assertIs(on["provision_guest"], True)
+        for value in ["yes", 1, "TRUE", None]:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                context.normalize_event("p1", "workflow_dispatch", {"inputs": dict(base, provision_guest=value)}, run_id="123", run_attempt="1")
+
     def test_dispatch_requires_configuration_and_explicit_cluster_name(self):
         source = {"terraform_variables": "config={}", "dispatch_free5gc": True}
         with self.assertRaises(ValueError):

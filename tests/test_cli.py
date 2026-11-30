@@ -57,6 +57,76 @@ class CLITests(unittest.TestCase):
 
 
 
+    def _provision_fixture(self, folder, exit_code, output):
+        binary = folder / "bin"
+        binary.mkdir()
+        ssh = binary / "ssh"
+        ssh.write_text("#!/usr/bin/env python3\nimport sys\ncmd = sys.argv[-1]\nif cmd == 'true':\n    sys.exit(0)\nif cmd.startswith('umask 077; cat >'):\n    open(" + repr(str(folder / "uploaded.sh")) + ", 'w').write(sys.stdin.read())\n    sys.exit(0)\nprint(" + repr(output) + ")\nsys.exit(" + str(exit_code) + ")\n")
+        ssh.chmod(0o700)
+        sshpass = binary / "sshpass"
+        sshpass.write_text("#!/usr/bin/env python3\nimport os,sys\nos.execvp(sys.argv[2],sys.argv[2:])\n")
+        sshpass.chmod(0o700)
+        context = folder / "context.json"
+        context.write_text(json.dumps({"stage": "p1", "experiment_id": "synthetic-provision", "run_id": "123", "run_attempt": 1, "cluster_ip": "", "cluster_name": "", "cluster_user": "packer", "minimum_ready_nodes": 1, "readiness_timeout_s": 3, "upstream_run_id": "", "upstream_run_attempt": None})
+        )
+        output_file = folder / "k8s.json"
+        output_file.write_text(json.dumps({"edge": {"domain": [{"address": "192.0.2.10", "name": "edge01"}]}}))
+        script = folder / "script.sh"
+        script.write_text("echo provisioning\n")
+        env = dict(os.environ, PATH=str(binary) + os.pathsep + os.environ["PATH"], SSHPASS="SYNTHETIC_TEST_PASSWORD")
+        env.pop("ODIM_SSH_IDENTITY", None)
+        return context, output_file, script, env
+
+    def test_provision_runs_the_script_on_the_selected_node_with_fake_ssh_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            context, output_file, script, env = self._provision_fixture(folder, 0, "==> step\nPROVISION_OK")
+            report = folder / "provision.json"
+            p = subprocess.run([sys.executable, "-m", "scripts.odim_ci", "--context", str(context), "provision", "--script", str(script), "--terraform-output", str(output_file), "--report", str(report), "--timeout", "30", "--ssh-timeout", "5"], cwd=ROOT, env=env, capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            data = json.loads(report.read_text())
+            self.assertEqual(data["status"], "provisioned")
+            self.assertEqual(data["phase"], "guest_provisioning")
+            self.assertEqual(data["output_tail"][-1], "PROVISION_OK")
+            self.assertEqual(len(data["script_sha256"]), 64)
+            self.assertEqual((folder / "uploaded.sh").read_text(), "echo provisioning\n")
+            self.assertNotIn("SYNTHETIC_TEST_PASSWORD", report.read_text() + p.stdout + p.stderr)
+
+    def test_provision_failure_is_a_failed_step_with_a_retained_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            context, output_file, script, env = self._provision_fixture(folder, 7, "boom")
+            report = folder / "provision.json"
+            p = subprocess.run([sys.executable, "-m", "scripts.odim_ci", "--context", str(context), "provision", "--script", str(script), "--terraform-output", str(output_file), "--report", str(report), "--timeout", "30", "--ssh-timeout", "5"], cwd=ROOT, env=env, capture_output=True, text=True)
+            self.assertEqual(p.returncode, 1)
+            data = json.loads(report.read_text())
+            self.assertEqual(data["status"], "failed")
+            self.assertEqual(data["returncode"], 7)
+
+    def test_provision_requires_the_observed_terraform_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            context, output_file, script, env = self._provision_fixture(folder, 0, "ok")
+            report = folder / "provision.json"
+            p = subprocess.run([sys.executable, "-m", "scripts.odim_ci", "--context", str(context), "provision", "--script", str(script), "--report", str(report)], cwd=ROOT, env=env, capture_output=True, text=True)
+            self.assertEqual(p.returncode, 2)
+            self.assertEqual(json.loads(report.read_text())["status"], "failed")
+
+
+    def test_provision_is_refused_outside_the_p1_stage_before_any_ssh(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            context, output_file, script, env = self._provision_fixture(folder, 0, "ok")
+            data = json.loads(context.read_text())
+            data["stage"] = "p2"
+            data["cluster_ip"] = "192.0.2.10"
+            data["cluster_name"] = "lab"
+            context.write_text(json.dumps(data))
+            report = folder / "provision.json"
+            p = subprocess.run([sys.executable, "-m", "scripts.odim_ci", "--context", str(context), "provision", "--script", str(script), "--terraform-output", str(output_file), "--report", str(report)], cwd=ROOT, env=env, capture_output=True, text=True)
+            self.assertEqual(p.returncode, 2)
+            self.assertFalse((folder / "uploaded.sh").exists())
+
     def test_config_decoder_preserves_private_bytes(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)

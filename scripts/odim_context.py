@@ -14,12 +14,12 @@ def integer(value, name, low=1, high=1800):
     return result
 
 
-def boolean(value):
+def boolean(value, name="dispatch_free5gc"):
     if type(value) is bool:
         return value
     if value in ["true", "false"]:
         return value == "true"
-    raise ValueError("dispatch_free5gc must be true or false")
+    raise ValueError(name + " must be true or false")
 
 
 def identifier(value, name, required=True):
@@ -93,7 +93,7 @@ def normalize_event(stage, event_name, event, run_id, run_attempt):
         ref = payload.get("free5gc_ref", "metrics")
         if not isinstance(ref, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}", ref) or ".." in ref or "//" in ref or ref.endswith("/"):
             raise ValueError("invalid free5gc_ref")
-        result.update({"dispatch_free5gc": dispatch, "free5gc_ref": ref, "terraform": terraform_inputs(payload)})
+        result.update({"dispatch_free5gc": dispatch, "free5gc_ref": ref, "terraform": terraform_inputs(payload), "provision_guest": boolean(payload.get("provision_guest", False), "provision_guest")})
     return result
 
 

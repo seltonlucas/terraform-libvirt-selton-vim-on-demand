@@ -1,6 +1,7 @@
 # Thin CI adapter. Sensitive inputs stay in a private runner-local context file.
 import argparse
 import base64
+import hashlib
 import subprocess
 from datetime import datetime, timezone
 import json
@@ -8,8 +9,10 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 from .odim_context import normalize_event, config_value
 from .odim_guard import SSHProbe, select_target, wait_for_ready, rewrite_kubeconfig
+from .odim_provision import Provisioner
 from .odim_dispatch import build_payload, post_dispatch, DispatchRejected, DispatchUncertain
 
 def write_json(path, data):
@@ -47,6 +50,12 @@ def main(argv=None):
     gate_parser.add_argument("--interval", type=float, default=5)
     config_parser = commands.add_parser("config")
     config_parser.add_argument("--output", required=True)
+    provision_parser = commands.add_parser("provision")
+    provision_parser.add_argument("--script", required=True)
+    provision_parser.add_argument("--report", required=True)
+    provision_parser.add_argument("--terraform-output")
+    provision_parser.add_argument("--timeout", type=float, default=2400)
+    provision_parser.add_argument("--ssh-timeout", type=float, default=300)
     commands.add_parser("plan")
     dispatch_parser = commands.add_parser("dispatch")
     dispatch_parser.add_argument("--readiness-report", required=True)
@@ -64,6 +73,7 @@ def main(argv=None):
             fields = ["experiment_id", "run_id", "run_attempt", "cluster_ip", "cluster_name", "cluster_user", "minimum_ready_nodes", "readiness_timeout_s", "free5gc_ref"]
             metadata = {"ODIM_" + key.upper(): context[key] for key in fields if key in context}
             metadata["ODIM_DISPATCH_FREE5GC"] = "true" if context.get("dispatch_free5gc") is True else "false"
+            metadata["ODIM_PROVISION_GUEST"] = "true" if context.get("provision_guest") is True else "false"
             export_env(metadata)
             print(json.dumps({"stage": context["stage"], "experiment_id": context["experiment_id"], "status": "validated"}))
             return 0
@@ -105,11 +115,13 @@ def main(argv=None):
             return 0
         if args.command == "gate":
             return run_gate(args, context)
+        if args.command == "provision":
+            return run_provision(args, context)
     except (ValueError, KeyError, TypeError, OSError, subprocess.TimeoutExpired):
         if getattr(args, "report", None):
             write_json(args.report, {
                 "schema_version": 1,
-                "phase": "cluster_readiness" if args.command == "gate" else args.command,
+                "phase": {"gate": "cluster_readiness", "provision": "guest_provisioning"}.get(args.command, args.command),
                 "status": "failed",
                 "ready": False,
                 "reason": "invalid_configuration_or_input",
@@ -216,6 +228,39 @@ def run_dispatch(args, context):
     print(json.dumps(report))
     return code
 
+
+def run_provision(args, context):
+    base = {
+        "schema_version": 1,
+        "phase": "guest_provisioning",
+        "experiment_id": context["experiment_id"],
+        "producer_run_id": context["run_id"],
+        "producer_run_attempt": context["run_attempt"],
+        "status": "checking",
+        "observed_at_utc": datetime.now(timezone.utc).isoformat(),
+    }
+    write_json(args.report, base)
+    if context["stage"] != "p1" or not args.terraform_output:
+        raise ValueError("guest provisioning needs the P1 stage and the observed Terraform output")
+    with open(args.terraform_output, encoding="utf-8") as stream:
+        target = select_target(json.load(stream), context["cluster_ip"], context["cluster_name"])
+    script = Path(args.script).read_text(encoding="utf-8")
+    provisioner = Provisioner(target["address"], user=context["cluster_user"], identity=os.environ.get("ODIM_SSH_IDENTITY") or None, password=os.environ.get("SSHPASS") or None)
+    started = time.monotonic()
+    if provisioner.wait_for_ssh(args.ssh_timeout):
+        result = provisioner.run(script, args.timeout)
+    else:
+        result = {"status": "ssh_unavailable", "returncode": None}
+    write_json(args.report, {
+        **base,
+        **result,
+        "target": target,
+        "script_sha256": hashlib.sha256(script.encode("utf-8")).hexdigest(),
+        "elapsed_s": round(time.monotonic() - started, 1),
+        "observed_at_utc": datetime.now(timezone.utc).isoformat(),
+    })
+    print(json.dumps({"experiment_id": context["experiment_id"], "phase": "guest_provisioning", "status": result["status"]}))
+    return {"provisioned": 0, "timeout": 124, "ssh_unavailable": 124}.get(result["status"], 1)
 
 
 if __name__ == "__main__":
