@@ -41,6 +41,19 @@ class WorkflowWiringTests(unittest.TestCase):
 
 
 
+    def test_guest_provisioning_is_optional_and_runs_between_apply_and_the_readiness_gate(self):
+        path = ROOT / ".github/workflows/ondemand.yaml"
+        text = path.read_text()
+        self.assertIn("provision_guest:", text)
+        step = text.split("name: Provision target node", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("env.ODIM_PROVISION_GUEST == 'true'", step)
+        self.assertIn("scripts.odim_ci", step)
+        self.assertIn("provision/guest_provision.sh", step)
+        self.assertLess(text.index("name: Get IP addresses from Terraform"), text.index("name: Provision target node"))
+        self.assertLess(text.index("name: Provision target node"), text.index("id: cluster-ready"))
+        self.assertNotIn(chr(36) + "{{ inputs.provision_guest }}", text)
+
+
     def test_guard_checks_workflow_only_runs_offline_tests(self):
         path = ROOT / ".github/workflows/guard-tests.yaml"
         self.assertTrue(path.exists(), "offline CI test workflow missing")

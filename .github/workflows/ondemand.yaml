@@ -19,6 +19,10 @@ on:
         required: false
         type: boolean
         default: false
+      provision_guest:
+        required: false
+        type: boolean
+        default: false
       free5gc_ref:
         required: false
         type: string
@@ -208,6 +212,15 @@ jobs:
           IPS=$(jq -r 'to_entries | map(.value.domain[]?.address) | join(" ")' k8s.json)
           echo "ip_list=${IPS}" >> $GITHUB_OUTPUT
       
+      - name: Provision target node
+        if: env.ODIM_PROVISION_GUEST == 'true'
+        env:
+          SSHPASS: ${{ secrets.CLUSTER_PASSWORD }}
+        run: >-
+          python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json"
+          provision --script provision/guest_provision.sh --terraform-output k8s.json
+          --report metrics/guest-provisioning.json
+
       # ============================================
       # RESUMO FINAL
       # ============================================
