@@ -38,6 +38,8 @@ Guest addresses come from DHCP, so a jump key limited to fixed hosts cannot reac
 "ssh_authorized_keys": ["ssh-ed25519 AAAA... cluster"]
 ```
 
+Node addresses are DHCP leases and unknown before the run, so select the node the gate and provisioning act on with `cluster_name` set to a Terraform group (for example `cp`, which has one node). A group with several nodes still needs `target_cluster_ip`.
+
 `img` can be a URL on the runner's loopback (`http://127.0.0.1:18099/<file>`) when the tunnel is on: the host's image server is forwarded to that port. Set `provision_guest=true` to install microk8s and the free5gc prerequisites on the target node before the readiness gate (see `docs/guest-provisioning.md`).
 
 ## Checklist
