@@ -86,6 +86,21 @@ Once the server OS/version and network/storage/access policy are selected, imple
 
 Until then, a failed preflight means the selected prerequisite checks did not pass; it is not evidence of a failed cluster deployment, nor an instruction to modify the machine automatically.
 
+## Verified libvirt host prerequisites
+
+These were found by running the pipeline's Terraform against a real host; each one blocked a VM from starting or being reached.
+
+| Area | Requirement |
+|---|---|
+| Network | A bridge (`br0`) carrying the host address, with the physical NIC as its only member. The libvirt network driver must be installed (the module creates `mode = "bridge"` networks). |
+| `systemd-machined` | The unit must not be masked; libvirt's QEMU driver registers each domain with it. |
+| AppArmor | libvirt's per-domain profile has no rule for volumes under `/var/lib/libvirt/pool`, and QEMU fails with `Permission denied` without an audited denial. Add `/etc/apparmor.d/local/abstractions/libvirt-qemu` containing `/var/lib/libvirt/pool/** rwk,` (the stock abstraction includes it; no reload is needed, the profile is rebuilt on each domain start). |
+| Storage | The pool directories (`/var/lib/libvirt/pool/<pool>`) are created by the provider; the parent must exist and have free space for 40 GiB thin volumes per node. |
+| Guest addresses | DHCP must serve the bridge. libvirt runs no DHCP in bridge mode, so the address is read through the QEMU guest agent (`wait_for_lease`): the image must contain and start `qemu-guest-agent`. The vendor Jammy image does not include it. |
+| Guest login | `terraform-libvirt-selton-kubernetes` 0.0.2 passes no cloud-init user data. The image must therefore already contain the cluster user (default `packer`) and the credentials the readiness gate uses. |
+| Display | The module requests SPICE; the host QEMU needs its SPICE modules installed. |
+| Transport | `providers.tf` takes `var.libvirt_uri`. A forwarded Unix socket (`qemu+unix:///system?socket=...`) can replace the SSH URI without editing files. |
+
 ## Primary references
 
 - Packer source snapshot: https://github.com/seltonlucas/packer_free5gc/tree/b1d69d74255012c554c3bbc1bff23ae6ef2510b0
