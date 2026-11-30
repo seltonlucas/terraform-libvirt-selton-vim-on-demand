@@ -9,5 +9,5 @@ terraform {
 }
 
 provider "libvirt" {
-  uri = "qemu+ssh://selton@qemu/system?known_hosts_verify=ignore&sshauth=privkey"
+  uri = var.libvirt_uri
 }

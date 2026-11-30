@@ -22,3 +22,9 @@ variable "config" {
     }
   }
 }
+
+variable "libvirt_uri" {
+  type        = string
+  description = "libvirt connection URI; override to reach libvirt through a forwarded socket"
+  default     = "qemu+ssh://selton@qemu/system?known_hosts_verify=ignore&sshauth=privkey"
+}
