@@ -40,6 +40,8 @@ Guest addresses come from DHCP, so a jump key limited to fixed hosts cannot reac
 
 Node addresses are DHCP leases and unknown before the run, so select the node the gate and provisioning act on with `cluster_name` set to a Terraform group (for example `cp`, which has one node). A group with several nodes still needs `target_cluster_ip`.
 
+Runners are discarded after the job and Terraform state stays on the runner, so nothing could remove the VMs afterwards. Set `destroy_after=true` to destroy them as the last step, after the evidence is uploaded. Without it a successful run leaves its VMs, pools and volumes on the libvirt host.
+
 `img` can be a URL on the runner's loopback (`http://127.0.0.1:18099/<file>`) when the tunnel is on: the host's image server is forwarded to that port. Set `provision_guest=true` to install microk8s and the free5gc prerequisites on the target node before the readiness gate (see `docs/guest-provisioning.md`).
 
 ## Checklist

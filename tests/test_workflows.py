@@ -85,6 +85,21 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("destroy", step)
         self.assertNotIn("terraform destroy", step)
 
+    def test_destroy_after_is_optional_and_runs_after_the_evidence_is_saved(self):
+        text = (ROOT / ".github/workflows/ondemand.yaml").read_text()
+        self.assertIn("destroy_after:", text)
+        head = text.split("jobs:", 1)[0]
+        self.assertIn("destroy_after:\n        required: false\n        type: boolean\n        default: false", head)
+        step = text.split("name: Destroy after the run", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("always()", step)
+        self.assertIn("steps.apply.outcome == 'success'", step)
+        self.assertIn("inputs.destroy_after == true", step)
+        self.assertIn("github.event.client_payload.destroy_after == true", step)
+        self.assertIn("scripts.odim_ci", step)
+        self.assertRegex(step, r"odim-context\.json\" destroy")
+        self.assertLess(text.index("name: Upload readiness and handoff evidence"), text.index("name: Destroy after the run"))
+        self.assertLess(text.index("name: Destroy after the run"), text.index("name: Upload Performance Report"))
+
     def test_modules_are_not_fetched_with_an_ssh_key(self):
         text = (ROOT / ".github/workflows/ondemand.yaml").read_text()
         self.assertNotIn("GIT_KEY", text)

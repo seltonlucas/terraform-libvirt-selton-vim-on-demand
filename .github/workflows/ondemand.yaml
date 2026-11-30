@@ -42,6 +42,10 @@ on:
         required: false
         type: string
         default: packer
+      destroy_after:
+        required: false
+        type: boolean
+        default: false
   repository_dispatch:
     types: [ondemand]
 permissions:
@@ -265,6 +269,10 @@ jobs:
           name: readiness-${{ github.run_id }}-${{ github.run_attempt }}
           path: metrics/*.json
           if-no-files-found: warn
+
+      - name: Destroy after the run
+        if: always() && steps.apply.outcome == 'success' && (inputs.destroy_after == true || github.event.client_payload.destroy_after == true)
+        run: python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" destroy
 
       - name: 📊 Performance Summary
         if: always()
