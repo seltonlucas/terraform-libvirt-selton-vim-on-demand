@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import time
@@ -38,6 +39,38 @@ def export_env(values):
             stream.write(key + "=" + value + "\n")
 
 
+LIBVIRT_URI = re.compile(r"qemu\+unix:///system\?socket=/[A-Za-z0-9_./-]{1,200}")
+
+
+def libvirt_uri_arguments():
+    # Optional override of the provider URI, for a libvirt socket forwarded over SSH.
+    uri = os.environ.get("ODIM_LIBVIRT_URI", "")
+    if not uri:
+        return []
+    if not LIBVIRT_URI.fullmatch(uri):
+        raise ValueError("unexpected libvirt URI")
+    return ["-var=libvirt_uri=" + uri]
+
+
+def ssh_via():
+    # Jump alias for the node SSH connections: "proxy" by default, "qemu" for the second hop through the libvirt host.
+    return os.environ.get("ODIM_SSH_VIA") or "proxy"
+
+
+def terraform_command(args, context):
+    variables = context["terraform"]
+    if variables["mode"] == "json":
+        path = Path(args.context).parent / "odim.tfvars.json"
+        write_json(path, variables["value"])
+        argument = "-var-file=" + str(path)
+    elif variables["mode"] == "hcl":
+        argument = "-var=" + variables["value"]
+    else:
+        raise ValueError("invalid Terraform input mode")
+    flags = ["-out=tfplan"] if args.command == "plan" else ["-auto-approve"]
+    return ["terraform", args.command, argument, *libvirt_uri_arguments(), "-no-color", "-input=false", *flags]
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="ODIM readiness and safe handoff")
     parser.add_argument("--context", required=True)
@@ -57,6 +90,7 @@ def main(argv=None):
     provision_parser.add_argument("--timeout", type=float, default=2400)
     provision_parser.add_argument("--ssh-timeout", type=float, default=300)
     commands.add_parser("plan")
+    commands.add_parser("destroy")
     dispatch_parser = commands.add_parser("dispatch")
     dispatch_parser.add_argument("--readiness-report", required=True)
     dispatch_parser.add_argument("--report", required=True)
@@ -83,7 +117,7 @@ def main(argv=None):
             context = {}
             raise ValueError("context must be an object")
         if args.command == "kubeconfig":
-            probe = SSHProbe(context["cluster_ip"], user=context["cluster_user"], minimum=context["minimum_ready_nodes"], identity=os.environ.get("ODIM_SSH_IDENTITY") or None, password=os.environ.get("SSHPASS") or None)
+            probe = SSHProbe(context["cluster_ip"], user=context["cluster_user"], minimum=context["minimum_ready_nodes"], via=ssh_via(), identity=os.environ.get("ODIM_SSH_IDENTITY") or None, password=os.environ.get("SSHPASS") or None)
             command = "sudo -n microk8s.kubectl config view --raw -o json"
             response = probe.runner([*probe.command, command], capture_output=True, text=True, timeout=min(30, context["readiness_timeout_s"]), env=probe.environment)
             if response.returncode != 0:
@@ -93,19 +127,10 @@ def main(argv=None):
             return 0
         if args.command == "dispatch":
             return run_dispatch(args, context)
-        if args.command == "plan":
+        if args.command in ("plan", "destroy"):
             if context["stage"] != "p1":
-                raise ValueError("plan belongs to P1")
-            variables = context["terraform"]
-            if variables["mode"] == "json":
-                path = Path(args.context).parent / "odim.tfvars.json"
-                write_json(path, variables["value"])
-                argument = "-var-file=" + str(path)
-            elif variables["mode"] == "hcl":
-                argument = "-var=" + variables["value"]
-            else:
-                raise ValueError("invalid Terraform input mode")
-            return subprocess.run(["terraform", "plan", argument, "-no-color", "-input=false", "-out=tfplan"]).returncode
+                raise ValueError(args.command + " belongs to P1")
+            return subprocess.run(terraform_command(args, context)).returncode
         if args.command == "config":
             data = base64.b64decode(config_value(context["config_base64"], True), validate=True)
             descriptor = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -158,7 +183,7 @@ def run_gate(args, context):
             target = select_target(json.load(stream), context["cluster_ip"], context["cluster_name"])
     else:
         target = {"address": context["cluster_ip"], "name": context["cluster_name"]}
-    probe = SSHProbe(target["address"], user=context["cluster_user"], minimum=context["minimum_ready_nodes"], identity=os.environ.get("ODIM_SSH_IDENTITY") or None, password=os.environ.get("SSHPASS") or None)
+    probe = SSHProbe(target["address"], user=context["cluster_user"], minimum=context["minimum_ready_nodes"], via=ssh_via(), identity=os.environ.get("ODIM_SSH_IDENTITY") or None, password=os.environ.get("SSHPASS") or None)
     result = wait_for_ready(probe, timeout=context["readiness_timeout_s"], interval=args.interval, consecutive=3)
     report = {
         **base,
@@ -245,7 +270,7 @@ def run_provision(args, context):
     with open(args.terraform_output, encoding="utf-8") as stream:
         target = select_target(json.load(stream), context["cluster_ip"], context["cluster_name"])
     script = Path(args.script).read_text(encoding="utf-8")
-    provisioner = Provisioner(target["address"], user=context["cluster_user"], identity=os.environ.get("ODIM_SSH_IDENTITY") or None, password=os.environ.get("SSHPASS") or None)
+    provisioner = Provisioner(target["address"], user=context["cluster_user"], via=ssh_via(), identity=os.environ.get("ODIM_SSH_IDENTITY") or None, password=os.environ.get("SSHPASS") or None)
     started = time.monotonic()
     if provisioner.wait_for_ssh(args.ssh_timeout):
         result = provisioner.run(script, args.timeout)

@@ -127,6 +127,92 @@ class CLITests(unittest.TestCase):
             self.assertEqual(p.returncode, 2)
             self.assertFalse((folder / "uploaded.sh").exists())
 
+    def _terraform_fixture(self, folder):
+        binary = folder / "bin"
+        binary.mkdir()
+        terraform = binary / "terraform"
+        capture = folder / "argv.json"
+        terraform.write_text("#!/usr/bin/env python3\nimport json,os,sys\nfrom pathlib import Path\nPath(os.environ[\"ODIM_TEST_CAPTURE\"]).write_text(json.dumps(sys.argv[1:]))\n")
+        terraform.chmod(0o700)
+        context = folder / "context.json"
+        context.write_text(json.dumps({"stage": "p1", "terraform": {"mode": "hcl", "value": "config={}"}}))
+        env = dict(os.environ, PATH=str(binary) + os.pathsep + os.environ["PATH"], ODIM_TEST_CAPTURE=str(capture))
+        for name in ["ODIM_SSH_IDENTITY", "ODIM_LIBVIRT_URI", "ODIM_SSH_VIA"]:
+            env.pop(name, None)
+        return context, capture, env
+
+    def test_plan_and_destroy_pass_the_libvirt_uri_variable_when_one_is_configured(self):
+        uri = "qemu+unix:///system?socket=/tmp/odim/libvirt.sock"
+        for command, extra in [("plan", ["-out=tfplan"]), ("destroy", ["-auto-approve"])]:
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as directory:
+                folder = Path(directory)
+                context, capture, env = self._terraform_fixture(folder)
+                env["ODIM_LIBVIRT_URI"] = uri
+                p = subprocess.run([sys.executable, "-m", "scripts.odim_ci", "--context", str(context), command], cwd=ROOT, env=env, capture_output=True, text=True)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                argv = json.loads(capture.read_text())
+                self.assertEqual(argv[0], command)
+                self.assertIn("-var=config={}", argv)
+                self.assertIn("-var=libvirt_uri=" + uri, argv)
+                for item in extra:
+                    self.assertIn(item, argv)
+
+    def test_without_a_configured_uri_the_terraform_default_is_kept(self):
+        for command in ["plan", "destroy"]:
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as directory:
+                folder = Path(directory)
+                context, capture, env = self._terraform_fixture(folder)
+                p = subprocess.run([sys.executable, "-m", "scripts.odim_ci", "--context", str(context), command], cwd=ROOT, env=env, capture_output=True, text=True)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertFalse([a for a in json.loads(capture.read_text()) if "libvirt_uri" in a])
+
+    def test_an_unexpected_libvirt_uri_is_refused_before_terraform_runs(self):
+        for uri in ["qemu+ssh://root@host/system", "qemu+unix:///system?socket=/tmp/a b", "qemu+unix:///system?socket=/tmp/x&sshauth=privkey", "x" * 400]:
+            with self.subTest(uri=uri), tempfile.TemporaryDirectory() as directory:
+                folder = Path(directory)
+                context, capture, env = self._terraform_fixture(folder)
+                env["ODIM_LIBVIRT_URI"] = uri
+                p = subprocess.run([sys.executable, "-m", "scripts.odim_ci", "--context", str(context), "plan"], cwd=ROOT, env=env, capture_output=True, text=True)
+                self.assertEqual(p.returncode, 2)
+                self.assertFalse(capture.exists())
+
+    def test_destroy_is_refused_outside_the_p1_stage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            context, capture, env = self._terraform_fixture(folder)
+            context.write_text(json.dumps({"stage": "p2", "terraform": {"mode": "hcl", "value": "config={}"}}))
+            p = subprocess.run([sys.executable, "-m", "scripts.odim_ci", "--context", str(context), "destroy"], cwd=ROOT, env=env, capture_output=True, text=True)
+            self.assertEqual(p.returncode, 2)
+            self.assertFalse(capture.exists())
+
+    def test_the_ssh_hop_alias_is_configurable_and_defaults_to_proxy(self):
+        for configured, expected in [(None, "proxy"), ("qemu", "qemu")]:
+            with self.subTest(via=configured), tempfile.TemporaryDirectory() as directory:
+                folder = Path(directory)
+                context, output_file, script, env = self._provision_fixture(folder, 0, "PROVISION_OK")
+                record = folder / "ssh-argv.txt"
+                ssh = folder / "bin" / "ssh"
+                ssh.write_text(ssh.read_text().replace("cmd = sys.argv[-1]\n", "cmd = sys.argv[-1]\nopen(" + repr(str(record)) + ", 'a').write(' '.join(sys.argv[1:]) + '\\n')\n", 1))
+                if configured:
+                    env["ODIM_SSH_VIA"] = configured
+                report = folder / "provision.json"
+                p = subprocess.run([sys.executable, "-m", "scripts.odim_ci", "--context", str(context), "provision", "--script", str(script), "--terraform-output", str(output_file), "--report", str(report), "--timeout", "30", "--ssh-timeout", "5"], cwd=ROOT, env=env, capture_output=True, text=True)
+                self.assertEqual(p.returncode, 0, p.stderr)
+                lines = record.read_text().splitlines()
+                self.assertTrue(lines)
+                for line in lines:
+                    self.assertIn("-J " + expected + " ", line)
+
+    def test_an_invalid_ssh_hop_alias_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            context, output_file, script, env = self._provision_fixture(folder, 0, "ok")
+            env["ODIM_SSH_VIA"] = "qemu;touch x"
+            report = folder / "provision.json"
+            p = subprocess.run([sys.executable, "-m", "scripts.odim_ci", "--context", str(context), "provision", "--script", str(script), "--terraform-output", str(output_file), "--report", str(report)], cwd=ROOT, env=env, capture_output=True, text=True)
+            self.assertEqual(p.returncode, 2)
+            self.assertFalse((folder / "uploaded.sh").exists())
+
     def test_config_decoder_preserves_private_bytes(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
