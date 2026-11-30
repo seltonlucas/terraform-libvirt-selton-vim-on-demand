@@ -34,20 +34,37 @@ def read_token(path):
     return lines[0].split("=", 1)[1].strip().strip("\"'")
 
 
+class _Transient(Exception):
+    pass
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
 
 
 class Api:
-    def __init__(self, base, token):
+    def __init__(self, base, token, retries=4, delay=5.0):
         if base != "https://api.github.com" and not (base.startswith("http://127.0.0.1:") and base[len("http://127.0.0.1:"):].isdigit()):
             raise ExperimentError("API base must be https://api.github.com (or a loopback test server)")
         self.base = base
         self._token = token
         self._opener = urllib.request.build_opener(_NoRedirect)
+        self._retries = retries
+        self._delay = delay
 
     def request(self, method, url, body=None, auth=True):
+        # Reads are retried on network errors, 429 and 5xx; a POST is never repeated (it could start a second run).
+        attempts = 1 + (self._retries if method == "GET" else 0)
+        for attempt in range(attempts):
+            try:
+                return self._once(method, url, body, auth)
+            except _Transient as error:
+                if attempt + 1 == attempts:
+                    raise ExperimentError(str(error)) from None
+                time.sleep(self._delay * (attempt + 1))
+
+    def _once(self, method, url, body, auth):
         if url.startswith("/"):
             url = self.base + url
         headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "odim-experiment"}
@@ -61,9 +78,12 @@ class Api:
         except urllib.error.HTTPError as error:
             if error.code in (301, 302, 303, 307, 308):
                 return error.code, b"", dict(error.headers)
-            raise ExperimentError("GitHub API answered %d for %s %s" % (error.code, method, url.split("?")[0].replace(self.base, ""))) from None
+            message = "GitHub API answered %d for %s %s" % (error.code, method, url.split("?")[0].replace(self.base, ""))
+            if error.code == 429 or error.code >= 500:
+                raise _Transient(message) from None
+            raise ExperimentError(message) from None
         except (urllib.error.URLError, OSError) as error:
-            raise ExperimentError("GitHub API unreachable (%s)" % type(error).__name__) from None
+            raise _Transient("GitHub API unreachable (%s)" % type(error).__name__) from None
 
     def json(self, path):
         return json.loads(self.request("GET", path)[1])

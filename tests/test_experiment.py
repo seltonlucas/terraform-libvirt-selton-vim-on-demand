@@ -34,6 +34,14 @@ def fake_github(state):
 
         def do_GET(self):
             state["gets"].append((self.path, self.headers.get("Authorization")))
+            if state.get("drop_gets", 0) > 0:
+                state["drop_gets"] -= 1
+                self.close_connection = True
+                self.connection.shutdown(2)
+                return
+            if state.get("fail_gets", 0) > 0:
+                state["fail_gets"] -= 1
+                return self._send(state.get("fail_status", 502))
             base = "/repos/%s/actions" % REPO
             path = self.path.split("?")[0]
             if path == base + "/runs":
@@ -126,6 +134,51 @@ class ExperimentTests(unittest.TestCase):
 
     def test_a_missing_artifact_file_is_none_not_an_error(self):
         self.assertIsNone(exp.artifact_json(self.api, REPO, 77, "nothing-here.json"))
+
+    def fast_api(self, retries=3):
+        return exp.Api("http://127.0.0.1:%d" % self.server.server_address[1], TOKEN, retries=retries, delay=0)
+
+    def test_transient_server_errors_on_reads_are_retried(self):
+        self.state["fail_gets"] = 2
+        self.assertEqual(self.fast_api().json("/repos/%s/actions/runs/77" % REPO)["id"], 77)
+        self.assertEqual(len(self.state["gets"]), 3)
+
+    def test_rate_limiting_on_reads_is_retried(self):
+        self.state.update(fail_gets=1, fail_status=429)
+        self.assertEqual(self.fast_api().json("/repos/%s/actions/runs/77" % REPO)["id"], 77)
+
+    def test_reads_give_up_after_the_retries_and_say_so(self):
+        self.state["fail_gets"] = 99
+        with self.assertRaises(exp.ExperimentError):
+            self.fast_api(retries=3).json("/repos/%s/actions/runs/77" % REPO)
+        self.assertEqual(len(self.state["gets"]), 4)
+
+    def test_a_missing_resource_is_not_retried(self):
+        with self.assertRaises(exp.ExperimentError):
+            self.fast_api().json("/repos/%s/actions/nothing" % REPO)
+        self.assertEqual(len(self.state["gets"]), 1)
+
+    def test_an_unreachable_api_is_retried_then_reported(self):
+        import socket
+        sock = socket.socket()
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        sock.close()
+        api = exp.Api("http://127.0.0.1:%d" % port, TOKEN, retries=2, delay=0)
+        with self.assertRaises(exp.ExperimentError) as caught:
+            api.json("/x")
+        self.assertNotIn(TOKEN, str(caught.exception))
+
+    def test_dropped_connections_on_reads_are_retried(self):
+        self.state["drop_gets"] = 2
+        self.assertEqual(self.fast_api().json("/repos/%s/actions/runs/77" % REPO)["id"], 77)
+        self.assertEqual(len(self.state["gets"]), 3)
+
+    def test_a_dispatch_is_never_retried(self):
+        self.state["dispatch_status"] = 502
+        with self.assertRaises(exp.ExperimentError):
+            exp.dispatch(self.fast_api(), REPO, "main", {})
+        self.assertEqual(len(self.state["posts"]), 1)
 
     def test_a_dispatch_answer_other_than_204_is_an_error(self):
         self.state["dispatch_status"] = 200
