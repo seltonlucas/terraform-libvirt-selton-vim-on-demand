@@ -184,6 +184,22 @@ class TargetSelectionTests(unittest.TestCase):
             guard.select_target(output, address="192.0.2.10")
 
 
+    def test_a_group_name_selects_the_single_node_of_that_group(self):
+        output = {"edge": {"domain": [{"address": "192.0.2.10"}, {"address": "192.0.2.11"}]}, "cp": {"domain": [{"address": "192.0.2.20"}]}}
+        self.assertEqual(guard.select_target(output, name="cp"), {"address": "192.0.2.20", "name": "cp"})
+        with self.assertRaises(ValueError):
+            guard.select_target(output, name="edge")
+        with self.assertRaises(ValueError):
+            guard.select_target(output)
+
+    def test_an_explicit_address_wins_over_a_group_name(self):
+        output = {"edge": {"domain": [{"address": "192.0.2.10"}, {"address": "192.0.2.11"}]}, "cp": {"domain": [{"address": "192.0.2.20"}]}}
+        self.assertEqual(guard.select_target(output, address="192.0.2.11", name="cp"), {"address": "192.0.2.11", "name": "cp"})
+
+    def test_a_name_that_is_not_a_group_only_labels_the_single_endpoint(self):
+        output = {"lab": {"domain": [{"address": "192.0.2.10"}]}}
+        self.assertEqual(guard.select_target(output, name="cluster-b"), {"address": "192.0.2.10", "name": "cluster-b"})
+
 
 class KubeconfigTests(unittest.TestCase):
     def test_only_the_selected_cluster_server_is_rebound_without_changing_credentials(self):

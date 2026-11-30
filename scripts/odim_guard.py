@@ -186,6 +186,9 @@ def select_target(output, address="", name=""):
     if address:
         literal_address(address)
         candidates = [item for item in candidates if item["address"] == address]
+    elif name and any(item["name"] == name for item in candidates):
+        # DHCP addresses are unknown before the run: a Terraform group name can select its node instead.
+        candidates = [item for item in candidates if item["name"] == name]
     if len(candidates) != 1:
         raise ValueError("select target_cluster_ip when Terraform creates multiple endpoints")
     selected = candidates[0]
