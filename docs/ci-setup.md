@@ -44,6 +44,29 @@ Runners are discarded after the job and Terraform state stays on the runner, so 
 
 `img` can be a URL on the runner's loopback (`http://127.0.0.1:18099/<file>`) when the tunnel is on: the host's image server is forwarded to that port. Set `provision_guest=true` to install microk8s and the free5gc prerequisites on the target node before the readiness gate (see `docs/guest-provisioning.md`).
 
+## Image server and image profiles
+
+Guest images are served by a small read-only HTTP server on the libvirt host (loopback only, exact file names, `<name>.qcow2` plus `<name>.sha256`). With `ODIM_LIBVIRT_TUNNEL=true` the workflow reaches it at `http://127.0.0.1:18099/<name>`.
+
+Every run starts with the step "Fetch images": each loopback image URL in the Terraform inputs is downloaded to the runner, checked against the served `.sha256`, and timed (bytes, seconds, MB/s in `metrics/image-fetch.json`, uploaded with the other evidence). Terraform then uploads that local copy, so the download time is measured on its own and no run can reuse an earlier copy. A checksum mismatch, a missing checksum file or a truncated download fails the run before anything is created. URLs that are not loopback image-server URLs are left to the provider.
+
+Two profiles exist (`scripts/odim_profiles.py`), differing only in image and provisioning:
+
+| Profile | Image | Provisioning |
+|---|---|---|
+| `clean` | Ubuntu 22.04 base image | `provision_guest=true` (microk8s and the free5GC prerequisites installed after boot) |
+| `prebuilt` | Ubuntu 20.04 image built by the Packer repository (microk8s and prerequisites baked in) | none |
+
+`scripts/odim_experiment.py` dispatches a profile, waits for the run, and prints a timing table (fetch, apply, provision, gate, destroy, total; ready = fetch + apply + provision + gate):
+
+```
+python3 -m scripts.odim_experiment --profile clean --profile prebuilt --repeat 3 --results results.jsonl
+```
+
+It reads the token from a private file holding one `GITHUB_ACTIONS_TOKEN=` entry (fine-grained, Actions read and write on this repository only), runs the series sequentially, and stops at the first failed run so nothing else starts on a host that may need cleanup. Run the host guard before and after a series.
+
+To add an image, copy `<name>.qcow2` and `<name>.sha256` (`sha256sum` format) into the server directory and add a profile entry.
+
 ## Checklist
 
 1. Libvirt host: bridge, AppArmor local rule, `systemd-machined` unmasked (`docs/host-preparation.md`).
