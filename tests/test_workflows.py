@@ -169,7 +169,7 @@ class WorkflowWiringTests(unittest.TestCase):
         path = ROOT / ".github/workflows/deploy.yaml"
         if not path.exists():
             self.skipTest("P2 workflow not in this repository")
-        summary = path.read_text().split("name: 📊 Performance Summary", 1)[1]
+        summary = path.read_text().split("name: Performance Summary", 1)[1]
         self.assertNotIn(chr(36) + "{{ env.ODIM_CLUSTER_IP }}", summary)
         self.assertNotIn(chr(36) + "{{ env.ODIM_CLUSTER_NAME }}", summary)
         self.assertIn(chr(36) + "{ODIM_CLUSTER_IP}", summary)

@@ -60,52 +60,52 @@ jobs:
       # ============================================
       # INÍCIO - Capturar timestamp inicial
       # ============================================
-      - name: 📊 Start Timer
+      - name: Start Timer
         id: start-timer
         run: |
           echo "start_time=$(date +%s)" >> $GITHUB_OUTPUT
-          echo "🕐 Workflow started at: $(date '+%Y-%m-%d %H:%M:%S')"
+          echo "Workflow started at: $(date '+%Y-%m-%d %H:%M:%S')"
       
       # ============================================
       # SETUP STEPS
       # ============================================
-      - name: ⏱️ Checkout
+      - name: Checkout
         id: checkout
         uses: actions/checkout@v4
       
       - name: Validate and normalize event
         run: python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" context p1
 
-      - name: 📊 Checkpoint - Checkout
+      - name: Checkpoint - Checkout
         run: |
           echo "checkout_end=$(date +%s)" >> $GITHUB_ENV
           START_TIME=${{ steps.start-timer.outputs.start_time }}
           NOW=$(date +%s)
           ELAPSED=$((NOW - START_TIME))
-          echo "✓ Checkout completed in ${ELAPSED}s"
+          echo "Checkout completed in ${ELAPSED}s"
       
-      - name: ⏱️ Setup Terraform
+      - name: Setup Terraform
         id: setup-tf
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_wrapper: false
       
-      - name: 📊 Checkpoint - Setup Terraform
+      - name: Checkpoint - Setup Terraform
         run: |
           START_TIME=${{ steps.start-timer.outputs.start_time }}
           NOW=$(date +%s)
           ELAPSED=$((NOW - START_TIME))
-          echo "✓ Terraform setup completed in ${ELAPSED}s"
+          echo "Terraform setup completed in ${ELAPSED}s"
       
-      - name: ⏱️ Install genisoimage
+      - name: Install genisoimage
         run: |
           START=$(date +%s)
           sudo apt-get update
           sudo apt-get install -y genisoimage sshpass
           END=$(date +%s)
-          echo "⏱️  genisoimage install: $((END - START))s"
+          echo "genisoimage install: $((END - START))s"
       
-      - name: ⏱️ Configure SSH
+      - name: Configure SSH
         run: |
           START=$(date +%s)
           mkdir -p ~/.ssh/
@@ -139,7 +139,7 @@ jobs:
             echo "ODIM_SSH_IDENTITY=$HOME/.ssh/cluster.key" >> "$GITHUB_ENV"
           fi
           END=$(date +%s)
-          echo "⏱️  SSH config: $((END - START))s"
+          echo "SSH config: $((END - START))s"
         env:
           SSH_USER: ${{ secrets.PROXY_USERNAME }}
           SSH_KEY: ${{ secrets.SSH_PROXY_KEY }}
@@ -180,25 +180,25 @@ jobs:
             exit 1
           fi
 
-      - name: ⏱️ Terraform Init
+      - name: Terraform Init
         id: init
         run: |
           START=$(date +%s)
           terraform init
           END=$(date +%s)
           echo "init_duration=$((END - START))" >> $GITHUB_OUTPUT
-          echo "⏱️  Terraform Init: $((END - START))s"
+          echo "Terraform Init: $((END - START))s"
       
-      - name: ⏱️ Terraform Plan
+      - name: Terraform Plan
         id: plan
         run: |
           START=$(date +%s)
           python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" plan
           END=$(date +%s)
           echo "plan_duration=$((END - START))" >> $GITHUB_OUTPUT
-          echo "⏱️  Terraform Plan: $((END - START))s"
+          echo "Terraform Plan: $((END - START))s"
       
-      - name: ⏱️ Terraform Apply
+      - name: Terraform Apply
         id: apply
         if: steps.plan.outcome == 'success'
         run: |
@@ -206,7 +206,7 @@ jobs:
           terraform apply -auto-approve tfplan
           END=$(date +%s)
           echo "apply_duration=$((END - START))" >> $GITHUB_OUTPUT
-          echo "⏱️  Terraform Apply: $((END - START))s"
+          echo "Terraform Apply: $((END - START))s"
       
       - name: Terraform Destroy on Apply Failure
         if: failure() && steps.apply.outcome == 'failure'
@@ -223,7 +223,7 @@ jobs:
         id: tf-output
         run: |
           terraform output -json k8s > k8s.json
-          echo "🔍 Terraform Output:"
+          echo "Terraform Output:"
           cat k8s.json
           IPS=$(jq -r 'to_entries | map(.value.domain[]?.address) | join(" ")' k8s.json)
           echo "ip_list=${IPS}" >> $GITHUB_OUTPUT
@@ -274,7 +274,7 @@ jobs:
         if: always() && steps.apply.outcome == 'success' && (inputs.destroy_after == true || github.event.client_payload.destroy_after == true)
         run: python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" destroy
 
-      - name: 📊 Performance Summary
+      - name: Performance Summary
         if: always()
         run: |
           START_TIME=${{ steps.start-timer.outputs.start_time }}
