@@ -54,6 +54,45 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertNotIn(chr(36) + "{{ inputs.provision_guest }}", text)
 
 
+    def test_libvirt_tunnel_is_optional_and_opened_before_planning(self):
+        text = (ROOT / ".github/workflows/ondemand.yaml").read_text()
+        step = text.split("name: Open libvirt tunnel", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("vars.ODIM_LIBVIRT_TUNNEL == 'true'", step)
+        self.assertIn("-L", step)
+        self.assertIn("ExitOnForwardFailure=yes", step)
+        for exported in ["ODIM_LIBVIRT_URI=", "ODIM_SSH_VIA=qemu"]:
+            self.assertIn(exported, step)
+        self.assertLess(text.index("Configure SSH"), text.index("name: Open libvirt tunnel"))
+        self.assertLess(text.index("name: Open libvirt tunnel"), text.index("id: plan"))
+
+    def test_host_keys_can_be_pinned_and_default_behaviour_is_kept(self):
+        text = (ROOT / ".github/workflows/ondemand.yaml").read_text()
+        step = text.split("Configure SSH", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("vars.ODIM_KNOWN_HOSTS", step)
+        self.assertIn("StrictHostKeyChecking $STRICT", step)
+        self.assertNotIn("StrictHostKeyChecking no", step)
+        self.assertIn("User $QEMU_USER", step)
+
+    def test_state_copy_to_the_host_is_optional(self):
+        text = (ROOT / ".github/workflows/ondemand.yaml").read_text()
+        step = text.split("name: Copy state", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("vars.ODIM_COPY_STATE == 'true'", step)
+
+    def test_cleanup_after_a_failed_apply_uses_the_same_inputs_as_the_plan(self):
+        text = (ROOT / ".github/workflows/ondemand.yaml").read_text()
+        step = text.split("name: Terraform Destroy on Apply Failure", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("scripts.odim_ci", step)
+        self.assertIn("destroy", step)
+        self.assertNotIn("terraform destroy", step)
+
+    def test_modules_are_not_fetched_with_an_ssh_key(self):
+        text = (ROOT / ".github/workflows/ondemand.yaml").read_text()
+        self.assertNotIn("GIT_KEY", text)
+        self.assertNotIn("GIT_SSH_COMMAND", text)
+        main = (ROOT / "main.tf").read_text()
+        self.assertNotIn("ssh://git@", main)
+        self.assertNotIn("git@github.com", main)
+
     def test_guard_checks_workflow_only_runs_offline_tests(self):
         path = ROOT / ".github/workflows/guard-tests.yaml"
         self.assertTrue(path.exists(), "offline CI test workflow missing")

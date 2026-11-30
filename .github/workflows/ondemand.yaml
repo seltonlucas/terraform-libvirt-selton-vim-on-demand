@@ -109,19 +109,24 @@ jobs:
           chmod 600 ~/.ssh/proxy.key
           echo "$QEMU_KEY" > ~/.ssh/qemu.key
           chmod 600 ~/.ssh/qemu.key
-          echo "$GIT_KEY" > ~/.ssh/git.key
-          chmod 600 ~/.ssh/git.key
+          # Pin the host keys when ODIM_KNOWN_HOSTS (a repository variable, public keys only) is set.
+          STRICT=no
+          if [ -n "$KNOWN_HOSTS" ]; then
+            printf "%s\n" "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+            STRICT=yes
+          fi
           cat >>~/.ssh/config <<END
           Host proxy
             HostName $SSH_HOST
             User $SSH_USER
             IdentityFile ~/.ssh/proxy.key
-            StrictHostKeyChecking no
+            StrictHostKeyChecking $STRICT
             Port $SSH_PORT
           Host qemu
             HostName $QEMU_HOST
+            User $QEMU_USER
             IdentityFile ~/.ssh/qemu.key
-            StrictHostKeyChecking no
+            StrictHostKeyChecking $STRICT
             ProxyJump proxy
           END
           if [ -n "$CLUSTER_SSH_KEY" ]; then
@@ -140,12 +145,23 @@ jobs:
           QEMU_HOST: ${{ secrets.HOST }}
           QEMU_KEY: ${{ secrets.KEY }}
           QEMU_PORT: ${{ secrets.HOST }}
-          GIT_KEY: ${{ secrets.GIT_KEY }}
+          KNOWN_HOSTS: ${{ vars.ODIM_KNOWN_HOSTS }}
           CLUSTER_SSH_KEY: ${{ secrets.CLUSTER_SSH_KEY }}
       
       # ============================================
       # TERRAFORM WORKFLOW (Core da medição)
       # ============================================
+      - name: Open libvirt tunnel
+        if: vars.ODIM_LIBVIRT_TUNNEL == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/odim"
+          # libvirt socket and the image server (loopback only on the host), over the same SSH path.
+          ssh -f -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 \
+            -L "$RUNNER_TEMP/odim/libvirt.sock:/run/libvirt/libvirt-sock" \
+            -L 127.0.0.1:18099:127.0.0.1:8099 qemu
+          echo "ODIM_LIBVIRT_URI=qemu+unix:///system?socket=$RUNNER_TEMP/odim/libvirt.sock" >> "$GITHUB_ENV"
+          echo "ODIM_SSH_VIA=qemu" >> "$GITHUB_ENV"
+
       - name: Check handoff credentials before provisioning
         env:
           CLUSTER_PASSWORD: ${{ secrets.CLUSTER_PASSWORD }}
@@ -168,12 +184,7 @@ jobs:
           END=$(date +%s)
           echo "init_duration=$((END - START))" >> $GITHUB_OUTPUT
           echo "⏱️  Terraform Init: $((END - START))s"
-        env:
-          GIT_SSH_COMMAND: "echo '${{ secrets.GIT_KEY }}' > id_rsa
-          && ssh-keyscan github.com > known_hosts
-          && chmod 600 id_rsa known_hosts
-          && ssh -i ./id_rsa -o UserKnownHostsFile=./known_hosts"
-        
+      
       - name: ⏱️ Terraform Plan
         id: plan
         run: |
@@ -195,9 +206,10 @@ jobs:
       
       - name: Terraform Destroy on Apply Failure
         if: failure() && steps.apply.outcome == 'failure'
-        run: terraform destroy -auto-approve
+        run: python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" destroy
       
       - name: Copy state
+        if: vars.ODIM_COPY_STATE == 'true'
         run: scp terraform.tfstate $QEMU_USER@qemu:/home/$QEMU_USER
         env:
           QEMU_USER: ${{ secrets.USERNAME }}
