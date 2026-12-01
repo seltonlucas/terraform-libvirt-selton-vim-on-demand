@@ -1,17 +1,17 @@
 # A ready cluster is a precondition for a handoff, not proof of a deployed NS.
 from datetime import datetime, timezone
 import json
+from . import odim_cores
 from .odim_context import config_value, identifier, literal_address
 import time
 import urllib.error
 import urllib.request
 
-TARGET_REPOSITORY = "seltonlucas/free5gc-osm"
 API_VERSION = "2026-03-10"
 
 
 def _build_payload(context, report, now=None):
-    if context.get("stage") != "p1" or context.get("dispatch_free5gc") is not True:
+    if context.get("stage") != "p1" or not context.get("core"):
         raise ValueError("automatic dispatch is not enabled")
     if report.get("status") != "ready" or report.get("ready") is not True:
         raise ValueError("cluster is not ready")
@@ -50,7 +50,7 @@ def _build_payload(context, report, now=None):
         "upstream_run_id": context["run_id"],
         "upstream_run_attempt": str(context["run_attempt"]),
     }
-    payload = {"ref": context["free5gc_ref"], "inputs": inputs}
+    payload = {"ref": context["core_ref"], "inputs": inputs}
     if len(json.dumps(payload).encode()) > 65535:
         raise ValueError("dispatch payload is too large")
     return payload
@@ -66,10 +66,10 @@ def build_payload(context, report, now=None):
 
 
 class DispatchUncertain(RuntimeError):
-    def __init__(self, message, workflow_run_id=None, target_ref=None):
+    def __init__(self, message, workflow_run_id=None, target_ref=None, target_repository=None):
         super().__init__(message)
         self.workflow_run_id = workflow_run_id
-        self.target_repository = TARGET_REPOSITORY
+        self.target_repository = target_repository
         self.target_ref = target_ref
 
 
@@ -82,18 +82,21 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def post_dispatch(payload, token, sender=None, sleep=time.sleep):
+def post_dispatch(payload, token, target, sender=None, sleep=time.sleep):
     if not isinstance(token, str) or not token:
         raise ValueError("ODIM_DISPATCH_TOKEN is required")
+    if not isinstance(target, dict) or not odim_cores.valid_repository(target.get("repository")) or not odim_cores.valid_workflow(target.get("workflow")):
+        raise ValueError("invalid dispatch target")
+    repository = target["repository"]
     sender = sender or urllib.request.build_opener(NoRedirect()).open
-    base = "https://api.github.com/repos/" + TARGET_REPOSITORY
+    base = "https://api.github.com/repos/" + repository
     headers = {
         "User-Agent": "ODIM-readiness-handoff",
         "Accept": "application/vnd.github+json",
         "Authorization": "Bearer " + token,
         "X-GitHub-Api-Version": API_VERSION,
     }
-    request = urllib.request.Request(base + "/actions/workflows/deploy.yaml/dispatches", data=json.dumps(payload).encode(), headers={**headers, "Content-Type": "application/json"}, method="POST")
+    request = urllib.request.Request(base + "/actions/workflows/" + target["workflow"] + "/dispatches", data=json.dumps(payload).encode(), headers={**headers, "Content-Type": "application/json"}, method="POST")
     try:
         with sender(request, timeout=20) as response:
             if response.status != 200:
@@ -120,12 +123,12 @@ def post_dispatch(payload, token, sender=None, sleep=time.sleep):
             if not isinstance(run, dict):
                 raise ValueError("run response is not an object")
             if run.get("id") != run_id or run.get("head_branch") != payload["ref"] or run.get("event") != "workflow_dispatch" or run.get("display_title") != "ODIM-" + payload["inputs"]["experiment_id"]:
-                raise DispatchUncertain("created run identity could not be verified", workflow_run_id=run_id, target_ref=payload["ref"])
+                raise DispatchUncertain("created run identity could not be verified", workflow_run_id=run_id, target_ref=payload["ref"], target_repository=repository)
             return {
                 "status": "accepted",
                 "workflow_run_id": run_id,
                 "read_back_verified": True,
-                "target_repository": TARGET_REPOSITORY,
+                "target_repository": repository,
                 "target_ref": payload["ref"],
             }
         except DispatchUncertain:
@@ -133,4 +136,4 @@ def post_dispatch(payload, token, sender=None, sleep=time.sleep):
         except (urllib.error.URLError, TimeoutError, OSError, ValueError):
             if attempt < 2:
                 sleep(1)
-    raise DispatchUncertain("run was accepted but read-back failed; do not resend automatically", workflow_run_id=run_id, target_ref=payload["ref"])
+    raise DispatchUncertain("run was accepted but read-back failed; do not resend automatically", workflow_run_id=run_id, target_ref=payload["ref"], target_repository=repository)

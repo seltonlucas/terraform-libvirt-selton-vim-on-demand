@@ -1,0 +1,9 @@
+{
+  "cores": {
+    "free5gc": {
+      "repository": "seltonlucas/free5gc-osm",
+      "workflow": "deploy.yaml",
+      "ref": "main"
+    }
+  }
+}

@@ -7,8 +7,11 @@ except ImportError:
     dispatch = None
 
 
+TARGET = {"repository": "seltonlucas/free5gc-osm", "workflow": "deploy.yaml"}
+
+
 def context_fixture():
-    return {"stage": "p1", "experiment_id": "test-experiment", "run_id": "123", "run_attempt": 1, "dispatch_free5gc": True, "cluster_ip": "192.0.2.10", "cluster_name": "cluster-a", "cluster_user": "packer", "config_base64": base64.b64encode(b"nsName: test\n").decode(), "free5gc_ref": "metrics", "minimum_ready_nodes": 1, "readiness_timeout_s": 900}
+    return {"stage": "p1", "experiment_id": "test-experiment", "run_id": "123", "run_attempt": 1, "core": "free5gc", "cluster_ip": "192.0.2.10", "cluster_name": "cluster-a", "cluster_user": "packer", "config_base64": base64.b64encode(b"nsName: test\n").decode(), "core_ref": "main", "minimum_ready_nodes": 1, "readiness_timeout_s": 900}
 
 
 def report_fixture():
@@ -83,13 +86,13 @@ class HTTPDispatchTests(unittest.TestCase):
                 return False
             def read(self):
                 return json.dumps(self.data).encode()
-        replies = [Response({"workflow_run_id": 9001}), Response({"id": 9001, "head_branch": "metrics", "event": "workflow_dispatch", "display_title": "ODIM-test-experiment"})]
+        replies = [Response({"workflow_run_id": 9001}), Response({"id": 9001, "head_branch": "main", "event": "workflow_dispatch", "display_title": "ODIM-test-experiment"})]
         methods = []
         def sender(request, timeout):
             methods.append(request.get_method())
             return replies.pop(0)
         payload = dispatch.build_payload(context_fixture(), report_fixture())
-        result = dispatch.post_dispatch(payload, "SYNTHETIC_TEST_TOKEN", sender=sender)
+        result = dispatch.post_dispatch(payload, "SYNTHETIC_TEST_TOKEN", TARGET, sender=sender)
         self.assertEqual(result["workflow_run_id"], 9001)
         self.assertTrue(result["read_back_verified"])
         self.assertEqual(methods, ["POST", "GET"])
@@ -104,7 +107,7 @@ class HTTPDispatchTests(unittest.TestCase):
             calls.append(request.get_method())
             raise urllib.error.HTTPError(request.full_url, 403, "SYNTHETIC_TEST_TOKEN", {}, None)
         with self.assertRaises(dispatch.DispatchRejected) as caught:
-            dispatch.post_dispatch(dispatch.build_payload(context_fixture(), report_fixture()), "SYNTHETIC_TEST_TOKEN", sender=sender)
+            dispatch.post_dispatch(dispatch.build_payload(context_fixture(), report_fixture()), "SYNTHETIC_TEST_TOKEN", TARGET, sender=sender)
         self.assertEqual(calls, ["POST"])
         self.assertNotIn("SYNTHETIC_TEST_TOKEN", str(caught.exception))
 
@@ -115,7 +118,7 @@ class HTTPDispatchTests(unittest.TestCase):
             calls.append(request.get_method())
             raise urllib.error.URLError("synthetic response lost")
         with self.assertRaises(dispatch.DispatchUncertain):
-            dispatch.post_dispatch(dispatch.build_payload(context_fixture(), report_fixture()), "TEST", sender=sender)
+            dispatch.post_dispatch(dispatch.build_payload(context_fixture(), report_fixture()), "TEST", TARGET, sender=sender)
         self.assertEqual(calls, ["POST"])
 
 
@@ -134,7 +137,7 @@ class HTTPDispatchTests(unittest.TestCase):
             methods.append(request.get_method())
             return Response()
         try:
-            dispatch.post_dispatch(dispatch.build_payload(context_fixture(), report_fixture()), "TEST", sender=sender)
+            dispatch.post_dispatch(dispatch.build_payload(context_fixture(), report_fixture()), "TEST", TARGET, sender=sender)
         except dispatch.DispatchUncertain:
             pass
         except Exception as error:
@@ -143,6 +146,59 @@ class HTTPDispatchTests(unittest.TestCase):
             self.fail("invalid response was accepted")
         self.assertEqual(methods, ["POST"])
 
+
+class _Reply:
+    def __init__(self, body, status=200):
+        self.status, self._body = status, body
+    def __enter__(self):
+        return self
+    def __exit__(self, *args):
+        return False
+    def read(self):
+        import json
+        return json.dumps(self._body).encode()
+
+
+class CoreTargetTests(unittest.TestCase):
+    TARGET = {"repository": "owner/other-core", "workflow": "run.yaml"}
+
+    def test_the_payload_ref_comes_from_the_core_not_from_a_fixed_branch(self):
+        context = dict(context_fixture(), core_ref="release/1")
+        self.assertEqual(dispatch.build_payload(context, report_fixture())["ref"], "release/1")
+
+    def test_no_core_means_no_payload(self):
+        for value in ("", None):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                dispatch.build_payload(dict(context_fixture(), core=value), report_fixture())
+
+    def test_the_target_decides_the_url_and_the_report(self):
+        seen = []
+        def sender(request, timeout):
+            seen.append((request.get_method(), request.full_url))
+            if request.get_method() == "POST":
+                return _Reply({"workflow_run_id": 7})
+            return _Reply({"id": 7, "head_branch": "main", "event": "workflow_dispatch", "display_title": "ODIM-test-experiment"})
+        payload = dispatch.build_payload(context_fixture(), report_fixture())
+        result = dispatch.post_dispatch(payload, "TOKEN", self.TARGET, sender=sender, sleep=lambda s: None)
+        self.assertEqual(seen[0], ("POST", "https://api.github.com/repos/owner/other-core/actions/workflows/run.yaml/dispatches"))
+        self.assertEqual(seen[1], ("GET", "https://api.github.com/repos/owner/other-core/actions/runs/7"))
+        self.assertEqual(result["target_repository"], "owner/other-core")
+
+    def test_an_unverifiable_run_reports_the_target_it_was_sent_to(self):
+        def sender(request, timeout):
+            if request.get_method() == "POST":
+                return _Reply({"workflow_run_id": 7})
+            raise OSError("down")
+        payload = dispatch.build_payload(context_fixture(), report_fixture())
+        with self.assertRaises(dispatch.DispatchUncertain) as caught:
+            dispatch.post_dispatch(payload, "TOKEN", self.TARGET, sender=sender, sleep=lambda s: None)
+        self.assertEqual((caught.exception.target_repository, caught.exception.workflow_run_id), ("owner/other-core", 7))
+
+    def test_a_target_must_be_well_formed(self):
+        payload = dispatch.build_payload(context_fixture(), report_fixture())
+        for target in ({}, {"repository": "x", "workflow": "a.yaml"}, {"repository": "o/r", "workflow": "../a.yaml"}, None):
+            with self.subTest(target=target), self.assertRaises(ValueError):
+                dispatch.post_dispatch(payload, "TOKEN", target, sender=lambda r, timeout: _Reply({}), sleep=lambda s: None)
 
 
 if __name__ == "__main__":

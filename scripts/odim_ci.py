@@ -14,6 +14,7 @@ import time
 from .odim_context import normalize_event, config_value
 from .odim_guard import SSHProbe, select_target, wait_for_ready, rewrite_kubeconfig
 from .odim_provision import Provisioner
+from . import odim_cores
 from .odim_dispatch import build_payload, post_dispatch, DispatchRejected, DispatchUncertain
 from . import odim_images
 
@@ -107,9 +108,8 @@ def main(argv=None):
                 event = json.load(stream)
             context = normalize_event(args.stage, os.environ["GITHUB_EVENT_NAME"], event, os.environ["GITHUB_RUN_ID"], os.environ.get("GITHUB_RUN_ATTEMPT", "1"))
             write_json(args.context, context)
-            fields = ["experiment_id", "run_id", "run_attempt", "cluster_ip", "cluster_name", "cluster_user", "minimum_ready_nodes", "readiness_timeout_s", "free5gc_ref"]
+            fields = ["experiment_id", "run_id", "run_attempt", "cluster_ip", "cluster_name", "cluster_user", "minimum_ready_nodes", "readiness_timeout_s", "core", "core_ref"]
             metadata = {"ODIM_" + key.upper(): context[key] for key in fields if key in context}
-            metadata["ODIM_DISPATCH_FREE5GC"] = "true" if context.get("dispatch_free5gc") is True else "false"
             metadata["ODIM_PROVISION_GUEST"] = "true" if context.get("provision_guest") is True else "false"
             export_env(metadata)
             print(json.dumps({"stage": context["stage"], "experiment_id": context["experiment_id"], "status": "validated"}))
@@ -232,7 +232,8 @@ def run_dispatch(args, context):
         "producer_run_attempt": context.get("run_attempt"),
         "observed_at_utc": datetime.now(timezone.utc).isoformat(),
     }
-    if context.get("dispatch_free5gc") is not True:
+    report["core"] = context.get("core") or ""
+    if not context.get("core"):
         report["status"] = "disabled"
         write_json(args.report, report)
         return 0
@@ -240,7 +241,7 @@ def run_dispatch(args, context):
         with open(args.readiness_report, encoding="utf-8") as stream:
             readiness = json.load(stream)
         payload = build_payload(context, readiness)
-        result = post_dispatch(payload, os.environ.get("ODIM_DISPATCH_TOKEN", ""))
+        result = post_dispatch(payload, os.environ.get("ODIM_DISPATCH_TOKEN", ""), odim_cores.resolve(context["core"]))
         report.update(result)
         code = 0
     except DispatchRejected:

@@ -20,9 +20,9 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("id: cluster-ready", text)
         self.assertIn("scripts.odim_ci", text)
         self.assertLess(text.index("context p1"), text.index("Terraform Init"))
-        self.assertLess(text.index("id: cluster-ready"), text.index("name: Dispatch Free5GC after readiness"))
+        self.assertLess(text.index("id: cluster-ready"), text.index("name: Dispatch the core after readiness"))
         self.assertIn("steps.cluster-ready.outputs.ready", text)
-        self.assertIn("ODIM_DISPATCH_FREE5GC", text)
+        self.assertIn("ODIM_CORE", text)
         self.assertNotIn(chr(36) + "{{ inputs.terraform_variables }}", text)
 
 
@@ -166,10 +166,10 @@ class WorkflowWiringTests(unittest.TestCase):
         if not path.exists():
             self.skipTest("P1 workflow not in this repository")
         text = path.read_text()
-        name = "name: Record disabled Free5GC handoff"
+        name = "name: Record disabled core handoff"
         self.assertIn(name, text, "disabled handoff needs an explicit report")
         step = text.split(name, 1)[1].split("      - name:", 1)[0]
-        self.assertIn("ODIM_DISPATCH_FREE5GC", step)
+        self.assertIn("ODIM_CORE", step)
         self.assertIn("dispatch --readiness-report", step)
         self.assertNotIn("ODIM_DISPATCH_TOKEN", step)
         self.assertNotIn("secrets.", step)
@@ -192,6 +192,40 @@ class WorkflowWiringTests(unittest.TestCase):
         text = path.read_text()
         for name, source in (("CLUSTER_HOST", "ODIM_CLUSTER_IP"), ("VIM_NAME", "ODIM_CLUSTER_NAME"), ("CLUSTER_NAME", "ODIM_CLUSTER_NAME")):
             self.assertIn(name + ": " + chr(36) + "{{ env." + source + " }}", text, "YAML env values must use Actions interpolation, not shell syntax")
+
+
+class CoreHandoffWiringTests(unittest.TestCase):
+    def setUp(self):
+        self.path = ROOT / ".github/workflows/ondemand.yaml"
+        if not self.path.exists():
+            self.skipTest("P1 workflow not in this repository")
+        self.text = self.path.read_text()
+
+    def inputs(self):
+        import yaml
+        document = yaml.safe_load(self.text)
+        return (document.get(True) or document.get("on"))["workflow_dispatch"]["inputs"]
+
+    def test_a_core_input_replaces_the_free5gc_specific_inputs(self):
+        inputs = self.inputs()
+        self.assertEqual((inputs["core"]["type"], inputs["core"].get("default", "")), ("string", ""))
+        self.assertIn("core_ref", inputs)
+        for old in ("dispatch_free5gc", "free5gc_ref"):
+            self.assertNotIn(old, inputs)
+            self.assertNotIn(old, self.text)
+
+    def test_the_handoff_runs_only_when_a_core_is_chosen(self):
+        dispatch = self.text.split("name: Dispatch the core after readiness", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("env.ODIM_CORE != ''", dispatch)
+        self.assertIn("secrets.CORE_DISPATCH_TOKEN", dispatch)
+        disabled = self.text.split("name: Record disabled core handoff", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("env.ODIM_CORE == ''", disabled)
+
+    def test_the_token_is_checked_before_anything_is_provisioned(self):
+        check = self.text.split("name: Check handoff credentials before provisioning", 1)[1].split("      - name:", 1)[0]
+        self.assertIn('-n "$ODIM_CORE"', check)
+        self.assertIn("CORE_DISPATCH_TOKEN", check)
+        self.assertNotIn("FREE5GC_DISPATCH_TOKEN", self.text)
 
 
 if __name__ == "__main__":
