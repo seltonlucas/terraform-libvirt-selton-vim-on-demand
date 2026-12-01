@@ -13,7 +13,7 @@ Workflow: `.github/workflows/ondemand.yaml` (manual `workflow_dispatch` or `repo
 | `KEY` | Private key of that account. |
 | `CLUSTER_SSH_KEY` | Private key of the cluster login user (`cluster_user`, default `packer`). The matching public key goes in the `config` input as `ssh_authorized_keys`. |
 | `CLUSTER_PASSWORD` | Only when the image has a password login instead of a key. Prefer the key. |
-| `CORE_DISPATCH_TOKEN` | Only when `core` is set: a fine-grained token that may dispatch the workflow of the chosen core repository (one token can cover several core repositories). |
+| `<CORE>_DISPATCH_TOKEN` (for example `FREE5GC_DISPATCH_TOKEN`) | Only when `core` is set: a fine-grained token that may dispatch the workflow of that core's repository. Each core has its own secret, named in `cores.json` (`token_secret`). |
 
 `GIT_KEY` is no longer used: both Terraform modules are public and loaded over https.
 

@@ -128,6 +128,10 @@ class CoreSelectionTests(unittest.TestCase):
         self.assertEqual((result["core"], result["core_ref"]), ("free5gc", "main"))
         self.assertEqual(self.handoff(event="repository_dispatch")["core"], "free5gc")
 
+    def test_the_secret_that_authorises_the_handoff_comes_from_the_registry(self):
+        self.assertEqual(self.handoff()["core_token_secret"], "FREE5GC_DISPATCH_TOKEN")
+        self.assertEqual(self.p1()["core_token_secret"], "")
+
     def test_the_ref_can_be_overridden_for_testing_a_branch(self):
         self.assertEqual(self.handoff(core_ref="ci/other-branch")["core_ref"], "ci/other-branch")
         self.assertEqual(self.handoff(core_ref="")["core_ref"], "main")

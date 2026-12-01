@@ -108,7 +108,7 @@ def main(argv=None):
                 event = json.load(stream)
             context = normalize_event(args.stage, os.environ["GITHUB_EVENT_NAME"], event, os.environ["GITHUB_RUN_ID"], os.environ.get("GITHUB_RUN_ATTEMPT", "1"))
             write_json(args.context, context)
-            fields = ["experiment_id", "run_id", "run_attempt", "cluster_ip", "cluster_name", "cluster_user", "minimum_ready_nodes", "readiness_timeout_s", "core", "core_ref"]
+            fields = ["experiment_id", "run_id", "run_attempt", "cluster_ip", "cluster_name", "cluster_user", "minimum_ready_nodes", "readiness_timeout_s", "core", "core_ref", "core_token_secret"]
             metadata = {"ODIM_" + key.upper(): context[key] for key in fields if key in context}
             metadata["ODIM_PROVISION_GUEST"] = "true" if context.get("provision_guest") is True else "false"
             export_env(metadata)

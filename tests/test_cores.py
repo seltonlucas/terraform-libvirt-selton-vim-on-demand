@@ -9,8 +9,8 @@ except ImportError:
     cores = None
 
 ROOT = Path(__file__).resolve().parents[1]
-GOOD = {"cores": {"free5gc": {"repository": "owner/free5gc-osm", "workflow": "deploy.yaml", "ref": "main"},
-                  "open5gs": {"repository": "owner/open5gs-osm", "workflow": "deploy.yml", "ref": "release/1"}}}
+GOOD = {"cores": {"free5gc": {"repository": "owner/free5gc-osm", "workflow": "deploy.yaml", "ref": "main", "token_secret": "FREE5GC_DISPATCH_TOKEN"},
+                  "open5gs": {"repository": "owner/open5gs-osm", "workflow": "deploy.yml", "ref": "release/1", "token_secret": "OPEN5GS_DISPATCH_TOKEN"}}}
 
 
 def write(data):
@@ -25,7 +25,7 @@ class RegistryTests(unittest.TestCase):
         self.assertIsNotNone(cores, "core registry module missing")
 
     def test_the_shipped_registry_has_free5gc_on_main(self):
-        self.assertEqual(cores.resolve("free5gc"), {"repository": "seltonlucas/free5gc-osm", "workflow": "deploy.yaml", "ref": "main"})
+        self.assertEqual(cores.resolve("free5gc"), {"repository": "seltonlucas/free5gc-osm", "workflow": "deploy.yaml", "ref": "main", "token_secret": "FREE5GC_DISPATCH_TOKEN"})
 
     def test_each_core_resolves_to_its_own_repository(self):
         path = write(GOOD)
@@ -51,6 +51,11 @@ class RegistryTests(unittest.TestCase):
             {"cores": {"free5gc": {**entry, "workflow": "deploy.sh"}}}, {"cores": {"free5gc": {**entry, "workflow": "deploy.yaml?x=1"}}},
             {"cores": {"free5gc": {**entry, "ref": "a..b"}}}, {"cores": {"free5gc": {**entry, "ref": "a b"}}}, {"cores": {"free5gc": {**entry, "ref": "x/"}}},
             {"cores": {"free5gc": {**entry, "ref": ""}}}, {"cores": {"free5gc": {**entry, "ref": 1}}},
+            {"cores": {"free5gc": {k: v for k, v in entry.items() if k != "token_secret"}}},
+            {"cores": {"free5gc": {**entry, "token_secret": "CLUSTER_SSH_KEY"}}}, {"cores": {"free5gc": {**entry, "token_secret": "OSM_PASSWORD"}}},
+            {"cores": {"free5gc": {**entry, "token_secret": "free5gc_dispatch_token"}}}, {"cores": {"free5gc": {**entry, "token_secret": "X Y_DISPATCH_TOKEN"}}},
+            {"cores": {"free5gc": {**entry, "token_secret": "_DISPATCH_TOKEN"}}}, {"cores": {"free5gc": {**entry, "token_secret": "A;B_DISPATCH_TOKEN"}}},
+            {"cores": {"free5gc": {**entry, "token_secret": "A_DISPATCH_TOKEN\n"}}}, {"cores": {"free5gc": {**entry, "token_secret": None}}},
         ]
         for data in bad:
             with self.subTest(data=str(data)[:80]), self.assertRaises(ValueError):

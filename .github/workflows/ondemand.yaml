@@ -175,14 +175,14 @@ jobs:
       - name: Check handoff credentials before provisioning
         env:
           CLUSTER_PASSWORD: ${{ secrets.CLUSTER_PASSWORD }}
-          ODIM_DISPATCH_TOKEN: ${{ secrets.CORE_DISPATCH_TOKEN }}
+          ODIM_DISPATCH_TOKEN: ${{ secrets[env.ODIM_CORE_TOKEN_SECRET] }}
         run: |
           if [[ -z "${ODIM_SSH_IDENTITY:-}" && -z "$CLUSTER_PASSWORD" ]]; then
             echo "Cluster authentication is required before provisioning"
             exit 1
           fi
           if [[ -n "$ODIM_CORE" && -z "$ODIM_DISPATCH_TOKEN" ]]; then
-            echo "A dedicated CORE_DISPATCH_TOKEN is required for automatic dispatch"
+            echo "A dedicated $ODIM_CORE_TOKEN_SECRET secret is required for automatic dispatch to $ODIM_CORE"
             exit 1
           fi
 
@@ -263,7 +263,7 @@ jobs:
       - name: Dispatch the core after readiness
         if: success() && steps.cluster-ready.outputs.ready == 'true' && env.ODIM_CORE != ''
         env:
-          ODIM_DISPATCH_TOKEN: ${{ secrets.CORE_DISPATCH_TOKEN }}
+          ODIM_DISPATCH_TOKEN: ${{ secrets[env.ODIM_CORE_TOKEN_SECRET] }}
         run: >-
           python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json"
           dispatch --readiness-report metrics/vim-readiness.json --report metrics/dispatch.json
