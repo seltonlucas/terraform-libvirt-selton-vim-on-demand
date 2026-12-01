@@ -5,6 +5,8 @@ import ipaddress
 import json
 import re
 
+from . import odim_cores
+
 def integer(value, name, low=1, high=1800):
     if type(value) is bool or not re.fullmatch(r"[1-9][0-9]*", str(value)):
         raise ValueError(name + " must be a positive integer")
@@ -14,7 +16,7 @@ def integer(value, name, low=1, high=1800):
     return result
 
 
-def boolean(value, name="dispatch_free5gc"):
+def boolean(value, name="value"):
     if type(value) is bool:
         return value
     if value in ["true", "false"]:
@@ -62,7 +64,13 @@ def normalize_event(stage, event_name, event, run_id, run_attempt):
     user = payload.get("cluster_user", "packer")
     if not isinstance(user, str) or not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", user):
         raise ValueError("invalid cluster_user")
-    dispatch = boolean(payload.get("dispatch_free5gc", False)) if stage == "p1" else False
+    for old, new in (("dispatch_free5gc", "core"), ("free5gc_ref", "core_ref")):
+        if stage == "p1" and old in payload:
+            raise ValueError(old + " was replaced by " + new)
+    core = payload.get("core", "") if stage == "p1" else ""
+    if core != "" and (not isinstance(core, str) or core not in odim_cores.names()):
+        raise ValueError("unknown core")
+    dispatch = core != ""
     address = payload.get("cluster_ip" if stage == "p2" else "target_cluster_ip", "")
     if not isinstance(address, str):
         raise ValueError("cluster_ip must be a literal IP")
@@ -90,10 +98,11 @@ def normalize_event(stage, event_name, event, run_id, run_attempt):
         raise ValueError("upstream run and attempt must be supplied together")
     result["upstream_run_attempt"] = integer(upstream_attempt, "upstream_run_attempt", high=100000) if upstream else None
     if stage == "p1":
-        ref = payload.get("free5gc_ref", "metrics")
-        if not isinstance(ref, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}", ref) or ".." in ref or "//" in ref or ref.endswith("/"):
-            raise ValueError("invalid free5gc_ref")
-        result.update({"dispatch_free5gc": dispatch, "free5gc_ref": ref, "terraform": terraform_inputs(payload), "provision_guest": boolean(payload.get("provision_guest", False), "provision_guest")})
+        requested = payload.get("core_ref", "")
+        if requested != "" and (not dispatch or not odim_cores.valid_ref(requested)):
+            raise ValueError("invalid core_ref")
+        ref = requested or (odim_cores.resolve(core)["ref"] if dispatch else "")
+        result.update({"core": core, "core_ref": ref, "terraform": terraform_inputs(payload), "provision_guest": boolean(payload.get("provision_guest", False), "provision_guest")})
     return result
 
 

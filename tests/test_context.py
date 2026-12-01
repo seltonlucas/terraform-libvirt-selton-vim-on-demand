@@ -45,13 +45,9 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(parsed, {"mode": "json", "value": source})
         result = context.normalize_event("p1", "repository_dispatch", {"client_payload": source}, run_id="123", run_attempt="1")
         self.assertEqual(result["terraform"], parsed)
-        self.assertFalse(result["dispatch_free5gc"])
+        self.assertEqual((result["core"], result["core_ref"]), ("", ""))
 
 
-
-    def test_false_string_never_enables_dispatch(self):
-        result = context.normalize_event("p1", "workflow_dispatch", {"inputs": {"terraform_variables": "config={}", "dispatch_free5gc": "false"}}, run_id="123", run_attempt="1")
-        self.assertFalse(result["dispatch_free5gc"])
 
     def test_guest_provisioning_is_off_unless_explicitly_true(self):
         base = {"terraform_variables": "config={}"}
@@ -65,7 +61,7 @@ class ContextTests(unittest.TestCase):
                 context.normalize_event("p1", "workflow_dispatch", {"inputs": dict(base, provision_guest=value)}, run_id="123", run_attempt="1")
 
     def test_dispatch_requires_configuration_and_explicit_cluster_name(self):
-        source = {"terraform_variables": "config={}", "dispatch_free5gc": True}
+        source = {"terraform_variables": "config={}", "core": "free5gc"}
         with self.assertRaises(ValueError):
             context.normalize_event("p1", "workflow_dispatch", {"inputs": source}, run_id="123", run_attempt="1")
 
@@ -109,6 +105,68 @@ class ScopedAddressRejectionTests(unittest.TestCase):
                 context["cluster_ip"], report["target"]["address"] = address, address
                 with self.assertRaises(ValueError):
                     odim_dispatch.build_payload(context, report)
+
+
+class CoreSelectionTests(unittest.TestCase):
+    CONFIG = base64.b64encode(b"nsName: x\n").decode()
+
+    def p1(self, event="workflow_dispatch", **inputs):
+        base = {"terraform_variables": "config={}"}
+        base.update(inputs)
+        body = {"inputs": base} if event == "workflow_dispatch" else {"client_payload": base}
+        return context.normalize_event("p1", event, body, run_id="123", run_attempt="1")
+
+    def handoff(self, **extra):
+        return self.p1(core="free5gc", cluster_name="cp", config_base64=self.CONFIG, **extra)
+
+    def test_no_core_means_no_handoff_also_when_github_sends_empty_strings(self):
+        for result in (self.p1(), self.p1(core="", core_ref="")):
+            self.assertEqual((result["core"], result["core_ref"]), ("", ""))
+
+    def test_a_core_selects_its_registered_ref(self):
+        result = self.handoff()
+        self.assertEqual((result["core"], result["core_ref"]), ("free5gc", "main"))
+        self.assertEqual(self.handoff(event="repository_dispatch")["core"], "free5gc")
+
+    def test_the_ref_can_be_overridden_for_testing_a_branch(self):
+        self.assertEqual(self.handoff(core_ref="ci/other-branch")["core_ref"], "ci/other-branch")
+        self.assertEqual(self.handoff(core_ref="")["core_ref"], "main")
+
+    def test_unknown_or_unsafe_cores_are_refused(self):
+        for name in ("open5gs", "false", "true", "Free5GC", "free5gc ", "x;y", "../free5gc", "a" * 40, 1, True):
+            with self.subTest(core=name), self.assertRaises(ValueError):
+                self.p1(core=name, cluster_name="cp", config_base64=self.CONFIG)
+
+    def test_a_ref_without_a_core_is_refused_instead_of_silently_ignored(self):
+        with self.assertRaises(ValueError):
+            self.p1(core_ref="main")
+
+    def test_an_unknown_core_is_refused_even_when_a_ref_is_given(self):
+        for name in ("open5gs", "false"):
+            with self.subTest(core=name), self.assertRaises(ValueError):
+                self.p1(core=name, core_ref="main", cluster_name="cp", config_base64=self.CONFIG)
+
+    def test_bad_refs_are_refused(self):
+        for ref in ("a..b", "a b", "a//b", "x/", "-x", "a;b"):
+            with self.subTest(ref=ref), self.assertRaises(ValueError):
+                self.handoff(core_ref=ref)
+
+    def test_the_old_inputs_fail_loudly_so_a_caller_never_believes_a_handoff_is_on(self):
+        for key, value in (("dispatch_free5gc", True), ("dispatch_free5gc", False), ("dispatch_free5gc", "false"), ("free5gc_ref", "main")):
+            for event in ("workflow_dispatch", "repository_dispatch"):
+                with self.subTest(key=key, event=event), self.assertRaises(ValueError):
+                    self.p1(event=event, **{key: value})
+
+    def test_a_handoff_needs_a_cluster_name_and_a_config(self):
+        with self.assertRaises(ValueError):
+            self.p1(core="free5gc", config_base64=self.CONFIG)
+        with self.assertRaises(ValueError):
+            self.p1(core="free5gc", cluster_name="cp")
+
+    def test_the_second_stage_does_not_carry_a_core(self):
+        result = context.normalize_event("p2", "workflow_dispatch", {"inputs": {"cluster_ip": "192.0.2.10", "cluster_name": "cp", "config_base64": self.CONFIG}}, run_id="1", run_attempt="1")
+        self.assertNotIn("core", result)
+
 
 if __name__ == "__main__":
     unittest.main()
