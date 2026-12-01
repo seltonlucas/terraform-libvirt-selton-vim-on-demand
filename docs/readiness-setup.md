@@ -18,9 +18,9 @@ Pipeline 2 repeats the gate before creating OSM resources. This reduces the gap 
 ## Safe activation
 
 - The code is provided on a review branch. No infrastructure was changed to validate it.
-- `dispatch_free5gc` defaults to `false` to avoid duplicating an existing external dispatcher.
-- First make the P2 version containing the new inputs and gate available. Then point P1 `free5gc_ref` to that version.
-- Enable `dispatch_free5gc=true` only after reviewing the configuration and disabling duplicate dispatch in the external controller.
+- `core` defaults to empty, which means no handoff, to avoid duplicating an existing external dispatcher.
+- First make the core repository version containing the new inputs and gate available. The registered branch is used unless `core_ref` names another one.
+- Set `core` (see [the cores guide](cores.md)) only after reviewing the configuration and disabling duplicate dispatch in the external controller.
 - Changing the Terraform fork does not automatically update the original organization repository where historical runs were found. Select the execution repository explicitly.
 
 ## CI secrets
@@ -31,7 +31,7 @@ The existing proxy, QEMU-host and OSM secrets remain necessary. Additional confi
 |---|---|
 | P1 and P2 SSH gate | `CLUSTER_PASSWORD` or `CLUSTER_SSH_KEY` in each repository running the corresponding pipeline |
 | Image login user | `cluster_user`, default `packer`; probe commands require non-interactive sudo |
-| Automatic P1-to-P2 dispatch | `FREE5GC_DISPATCH_TOKEN`, authorized to create workflow_dispatch in the target repository |
+| Automatic P1-to-core dispatch | `CORE_DISPATCH_TOKEN`, authorized to create workflow_dispatch in the repository of the chosen core |
 
 Prefer a dedicated token or GitHub App installation with the minimum necessary access. Fine-grained dispatch authorization requires Actions write permission in the target repository. The personal token used by the agent for commits was not copied into CI secrets. Do not assume the source repository GITHUB_TOKEN is authorized to another repository.
 
@@ -62,17 +62,17 @@ Add these control fields to the existing payload:
   "experiment_id": "ensaio-001",
   "cluster_name": "ensaio-001",
   "target_cluster_ip": "192.0.2.10",
-  "dispatch_free5gc": false,
-  "free5gc_ref": "ci/readiness-gated-dispatch",
+  "core": "free5gc",
+  "core_ref": "",
   "minimum_ready_nodes": 1,
   "readiness_timeout_s": 900,
   "cluster_user": "packer"
 }
 ```
 
-This address is for documentation, not the laboratory. The fragment does not replace the Terraform config or Free5GC config_base64. When automatic dispatch is enabled, cluster_name and config_base64 are required. If Terraform outputs multiple endpoints, target_cluster_ip must select exactly one; the first IP is never chosen silently.
+This address is for documentation, not the laboratory. The fragment does not replace the Terraform config or Free5GC config_base64. When a core is chosen, cluster_name and config_base64 are required. The removed inputs `dispatch_free5gc` and `free5gc_ref` are rejected with an error, so a caller never believes a handoff is on when it is not. If Terraform outputs multiple endpoints, target_cluster_ip must select exactly one; the first IP is never chosen silently.
 
-The automatic sender targets deploy.yaml with an explicit ref and carries experiment_id, upstream_run_id and upstream_run_attempt. P2 preserves the reference to the P1 attempt in its reports.
+The automatic sender targets the repository and workflow registered for the core, with an explicit ref (the registered one unless `core_ref` is given), and carries experiment_id, upstream_run_id and upstream_run_attempt. P2 preserves the reference to the P1 attempt in its reports.
 
 ## Evidence and dispatch outcomes
 
