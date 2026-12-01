@@ -166,6 +166,10 @@ jobs:
           echo "ODIM_LIBVIRT_URI=qemu+unix:///system?socket=$RUNNER_TEMP/odim/libvirt.sock" >> "$GITHUB_ENV"
           echo "ODIM_SSH_VIA=qemu" >> "$GITHUB_ENV"
 
+      - name: Fetch images
+        if: vars.ODIM_LIBVIRT_TUNNEL == 'true'
+        run: python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" fetch-images --report metrics/image-fetch.json
+
       - name: Check handoff credentials before provisioning
         env:
           CLUSTER_PASSWORD: ${{ secrets.CLUSTER_PASSWORD }}

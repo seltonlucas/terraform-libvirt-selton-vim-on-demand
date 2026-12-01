@@ -15,6 +15,7 @@ from .odim_context import normalize_event, config_value
 from .odim_guard import SSHProbe, select_target, wait_for_ready, rewrite_kubeconfig
 from .odim_provision import Provisioner
 from .odim_dispatch import build_payload, post_dispatch, DispatchRejected, DispatchUncertain
+from . import odim_images
 
 def write_json(path, data):
     path = Path(path)
@@ -58,7 +59,7 @@ def ssh_via():
 
 
 def terraform_command(args, context):
-    variables = context["terraform"]
+    variables = odim_images.apply_image_map(context["terraform"], odim_images.load_map(Path(args.context).parent / "images"))
     if variables["mode"] == "json":
         path = Path(args.context).parent / "odim.tfvars.json"
         write_json(path, variables["value"])
@@ -91,6 +92,8 @@ def main(argv=None):
     provision_parser.add_argument("--ssh-timeout", type=float, default=300)
     commands.add_parser("plan")
     commands.add_parser("destroy")
+    fetch_parser = commands.add_parser("fetch-images")
+    fetch_parser.add_argument("--report", required=True)
     dispatch_parser = commands.add_parser("dispatch")
     dispatch_parser.add_argument("--readiness-report", required=True)
     dispatch_parser.add_argument("--report", required=True)
@@ -127,6 +130,8 @@ def main(argv=None):
             return 0
         if args.command == "dispatch":
             return run_dispatch(args, context)
+        if args.command == "fetch-images":
+            return run_fetch_images(args, context)
         if args.command in ("plan", "destroy"):
             if context["stage"] != "p1":
                 raise ValueError(args.command + " belongs to P1")
@@ -286,6 +291,32 @@ def run_provision(args, context):
     })
     print(json.dumps({"experiment_id": context["experiment_id"], "phase": "guest_provisioning", "status": result["status"]}))
     return {"provisioned": 0, "timeout": 124, "ssh_unavailable": 124}.get(result["status"], 1)
+
+
+def run_fetch_images(args, context):
+    if context["stage"] != "p1":
+        raise ValueError("fetch-images belongs to P1")
+    folder = Path(args.context).parent / "images"
+    urls = odim_images.find_image_urls(context["terraform"])
+    report = {"schema_version": 1, "phase": "image_fetch", "experiment_id": context.get("experiment_id"), "producer_run_id": context.get("run_id"),
+              "producer_run_attempt": context.get("run_attempt"), "images": [], "observed_at_utc": datetime.now(timezone.utc).isoformat()}
+    mapping = {}
+    try:
+        for url in urls:
+            result = odim_images.fetch_image(url, folder)
+            mapping[url] = result.pop("path")
+            report["images"].append(result)
+            print("ODIM: fetched %s, %d bytes in %.1f s (%.2f MB/s), checksum verified" % (result["name"], result["bytes"], result["seconds"], result["mb_per_s"]))
+    except odim_images.FetchError as error:
+        report.update(status="failed", reason=str(error))
+        write_json(args.report, report)
+        print("ODIM: image fetch failed: %s" % error, file=sys.stderr)
+        return 1
+    if mapping:
+        odim_images.save_map(folder, mapping)
+    report["status"] = "ok"
+    write_json(args.report, report)
+    return 0
 
 
 if __name__ == "__main__":

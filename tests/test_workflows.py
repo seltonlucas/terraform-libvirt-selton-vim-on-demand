@@ -85,6 +85,16 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("destroy", step)
         self.assertNotIn("terraform destroy", step)
 
+    def test_images_are_fetched_timed_and_verified_after_the_tunnel_and_before_terraform(self):
+        text = (ROOT / ".github/workflows/ondemand.yaml").read_text()
+        step = text.split("name: Fetch images", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("vars.ODIM_LIBVIRT_TUNNEL == 'true'", step)
+        self.assertRegex(step, r"odim-context\.json\" fetch-images")
+        self.assertIn("--report metrics/image-fetch.json", step)
+        self.assertLess(text.index("name: Open libvirt tunnel"), text.index("name: Fetch images"))
+        self.assertLess(text.index("name: Fetch images"), text.index("name: Terraform Init"))
+        self.assertIn("metrics/*.json", text.split("name: Upload readiness and handoff evidence", 1)[1].split("      - name:", 1)[0])
+
     def test_destroy_after_is_optional_and_runs_after_the_evidence_is_saved(self):
         text = (ROOT / ".github/workflows/ondemand.yaml").read_text()
         self.assertIn("destroy_after:", text)
