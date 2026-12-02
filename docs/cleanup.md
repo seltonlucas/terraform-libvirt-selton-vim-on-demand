@@ -19,7 +19,7 @@ Start with `list`, then `dry-run`, read the plan, and only then `apply`. `list` 
 The unit of removal is the closure of one storage pool:
 
 1. The domains with a disk in `<pool root>/<group>`. A running domain is stopped first, and its NVRAM file goes with it.
-2. The networks named `<node>-net` of those domains, when no other domain uses them (by name or through its bridge). Networks that are not dedicated to the VM (for example a shared `default`) are listed as kept and not touched.
+2. The networks named `<node>-net` of those domains, when no other domain uses them. A guest attached by network name always blocks the removal; a guest on the network's bridge blocks it only when the network creates that bridge itself, not when it forwards onto an existing host bridge. Networks that are not dedicated to the VM (for example a shared `default`) are listed as kept and not touched.
 3. The volumes of the pool, then the pool itself, including its directory.
 
 Networks are removed before the volumes on purpose: if a later step fails, a rerun can still find everything that belongs to the group.
@@ -34,7 +34,7 @@ The run stops before changing anything when:
 - the pool is not a plain directory pool, does not point at `<pool root>/<group>`, or a volume path leaves that directory;
 - the pool is not active (start it with `virsh pool-start`, then run the cleanup again);
 - a domain of the group has a disk outside the pool, a block device, or a disk file that is not a volume of the pool;
-- any domain, in the group or not, refers to the pool by name, or to paths inside the pool directory other than through its own disks (backing files, shared directories and similar);
+- a domain has a disk outside the pool next to a disk in it, or refers to paths inside the pool directory other than through its own disks (backing files, shared directories and similar). A disk given as pool and volume name counts as a disk in the pool when the volume exists there;
 - a node network is shared with a domain outside the group;
 - the host changed between the two readings made before the removal starts;
 - `apply` is requested while a run of the pipeline workflow is queued, pending, waiting or in progress, or when that cannot be determined. The check runs right before the removal.

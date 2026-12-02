@@ -55,25 +55,24 @@ def plain(name, kind):
 
 def parse_domain(xml_text):
     root = ET.fromstring(xml_text)
-    info = {"files": [], "others": [], "networks": [], "bridges": [], "pool_refs": set(), "strings": []}
+    info = {"files": [], "volumes": [], "others": [], "networks": [], "bridges": [], "strings": []}
     for element in root.iter():
-        for key, value in element.attrib.items():
-            info["strings"].append(value)
-            if key == "pool":
-                info["pool_refs"].add(value)
+        info["strings"].extend(element.attrib.values())
         if element.text and element.text.strip().startswith("/"):
             info["strings"].append(element.text.strip())
     for disk in root.findall("./devices/disk"):
         for source in disk.iter("source"):
             if source.get("file"):
                 info["files"].append(source.get("file"))
-            elif source.get("pool") is None:
+            elif source.get("pool"):
+                info["volumes"].append((source.get("pool"), source.get("volume") or ""))
+            else:
                 info["others"].append(source.get("dev") or source.get("dir") or source.get("name") or "?")
     for iface in root.findall("./devices/interface"):
         source = iface.find("source")
         if source is None:
             continue
-        if iface.get("type") == "network" and source.get("network"):
+        if source.get("network"):
             info["networks"].append(source.get("network"))
         elif iface.get("type") == "bridge" and source.get("bridge"):
             info["bridges"].append(source.get("bridge"))
@@ -105,7 +104,7 @@ def build_plan(virsh, group):
     active = virsh.names("pool-list", "--name")
     plan = {"group": group, "pool": None, "volumes": [], "domains": [], "networks": [], "kept": []}
     info = {name: parse_domain(virsh.call("dumpxml", name).stdout) for name in domains}
-    paths = set()
+    paths, volume_names = set(), set()
     if pool in pools:
         if pool not in active:
             raise Refusal("pool %s is not active; start it with 'virsh pool-start %s' and run the cleanup again" % (pool, pool))
@@ -120,22 +119,21 @@ def build_plan(virsh, group):
             plain(name, "volume")
             if not inside(vpath, pool_root):
                 raise Refusal("volume %s is at %s, outside the pool directory" % (name, vpath))
-        paths = {vpath for _, vpath in volumes}
+        paths, volume_names = {vpath for _, vpath in volumes}, {name for name, _ in volumes}
         plan["pool"], plan["volumes"] = pool, [name for name, _ in volumes]
     for name in domains:
         item = info[name]
-        if pool in item["pool_refs"]:
-            raise Refusal("domain %s uses volumes of %s by reference; refusing" % (name, pool))
+        own = [volume for owner, volume in item["volumes"] if owner == pool]
         touching = [s for s in item["strings"] if inside(s, pool_root)]
-        if not touching:
+        if not touching and not own:
             continue
         stray = [s for s in touching if s not in item["files"]]
         if stray:
             raise Refusal("domain %s references the pool directory outside its disks: %s" % (name, ", ".join(stray)))
-        foreign = [f for f in item["files"] if not inside(f, pool_root)] + item["others"]
+        foreign = [f for f in item["files"] if not inside(f, pool_root)] + item["others"] + ["%s/%s" % v for v in item["volumes"] if v[0] != pool]
         if foreign:
             raise Refusal("domain %s has disks outside the pool: %s" % (name, ", ".join(foreign)))
-        unlisted = [f for f in item["files"] if f not in paths]
+        unlisted = [f for f in item["files"] if f not in paths] + [v for v in own if v not in volume_names]
         if unlisted:
             raise Refusal("domain %s uses a disk that is not a volume of %s: %s" % (name, pool, ", ".join(unlisted)))
         plan["domains"].append(name)
@@ -144,8 +142,11 @@ def build_plan(virsh, group):
         net = node + "-net"
         if net not in networks:
             continue
-        bridge = ET.fromstring(virsh.call("net-dumpxml", net).stdout).find("bridge")
-        bridge = bridge.get("name") if bridge is not None else None
+        net_xml = ET.fromstring(virsh.call("net-dumpxml", net).stdout)
+        bridge, forward = net_xml.find("bridge"), net_xml.find("forward")
+        # A network that forwards onto an existing host bridge does not own it: removing the network leaves the bridge and its other guests alone.
+        owns_bridge = bridge is not None and not (forward is not None and forward.get("mode") == "bridge")
+        bridge = bridge.get("name") if owns_bridge else None
         users = [d for d, item in info.items() if d not in plan["domains"] and (net in item["networks"] or (bridge and bridge in item["bridges"]))]
         if users:
             raise Refusal("network %s is shared with domain %s; refusing" % (net, ", ".join(users)))
