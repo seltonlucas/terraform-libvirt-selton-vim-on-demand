@@ -1,0 +1,151 @@
+name: ODIM VM cleanup
+run-name: ODIM-cleanup-${{ inputs.group }}-${{ inputs.mode }}
+on:
+  workflow_dispatch:
+    inputs:
+      group:
+        description: Pipeline group whose leftovers are removed (the pool is named pool-<group>)
+        required: true
+        type: string
+      mode:
+        description: list shows the host, dry-run shows what would go, apply removes it
+        required: true
+        type: choice
+        default: dry-run
+        options:
+          - list
+          - dry-run
+          - apply
+      confirm:
+        description: Type the group name again (only used by apply)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: odim-vm-cleanup
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Validate the inputs
+        env:
+          GROUP: ${{ inputs.group }}
+          MODE: ${{ inputs.mode }}
+          CONFIRM: ${{ inputs.confirm }}
+          REF: ${{ github.ref }}
+        run: |
+          if ! [[ "$GROUP" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]]; then
+            echo "group must be 1-32 characters of a-z, 0-9 and '-'" >&2
+            exit 1
+          fi
+          if [ "$MODE" = "apply" ] && [ "$REF" != "refs/heads/main" ]; then
+            echo "apply can only be started from the main branch (this run is on $REF)" >&2
+            exit 1
+          fi
+          if [ "$MODE" = "apply" ] && [ "$CONFIRM" != "$GROUP" ]; then
+            echo "apply needs the group name typed again in confirm" >&2
+            exit 1
+          fi
+
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Install virsh
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libvirt-clients
+
+      - name: Configure SSH
+        env:
+          SSH_USER: ${{ secrets.PROXY_USERNAME }}
+          SSH_KEY: ${{ secrets.SSH_PROXY_KEY }}
+          SSH_HOST: ${{ secrets.PROXY_HOST }}
+          SSH_PORT: ${{ secrets.PROXY_PORT }}
+          QEMU_USER: ${{ secrets.USERNAME }}
+          QEMU_HOST: ${{ secrets.HOST }}
+          QEMU_KEY: ${{ secrets.KEY }}
+          KNOWN_HOSTS: ${{ vars.ODIM_KNOWN_HOSTS || secrets.ODIM_KNOWN_HOSTS }}
+        run: |
+          # A destructive workflow never trusts a host key on first use.
+          if [ -z "$KNOWN_HOSTS" ]; then
+            echo "ODIM_KNOWN_HOSTS (variable or secret) is required for the cleanup" >&2
+            exit 1
+          fi
+          umask 077
+          mkdir -p ~/.ssh/
+          echo "$SSH_KEY" > ~/.ssh/proxy.key
+          echo "$QEMU_KEY" > ~/.ssh/qemu.key
+          chmod 600 ~/.ssh/proxy.key ~/.ssh/qemu.key
+          printf "%s\n" "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          cat >>~/.ssh/config <<END
+          Host proxy
+            HostName $SSH_HOST
+            User $SSH_USER
+            IdentityFile ~/.ssh/proxy.key
+            StrictHostKeyChecking yes
+            Port $SSH_PORT
+          Host qemu
+            HostName $QEMU_HOST
+            User $QEMU_USER
+            IdentityFile ~/.ssh/qemu.key
+            StrictHostKeyChecking yes
+            ProxyJump proxy
+          END
+
+      - name: Open libvirt tunnel
+        id: tunnel
+        run: |
+          mkdir -p "$RUNNER_TEMP/odim" "$RUNNER_TEMP/evidence"
+          ssh -f -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 \
+            -o ControlMaster=yes -o ControlPath="$RUNNER_TEMP/odim/control" \
+            -L "$RUNNER_TEMP/odim/libvirt.sock:/run/libvirt/libvirt-sock" qemu
+          echo "ODIM_LIBVIRT_URI=qemu+unix:///system?socket=$RUNNER_TEMP/odim/libvirt.sock" >> "$GITHUB_ENV"
+
+      - name: Host before
+        run: python3 -m scripts.odim_reaper --uri "$ODIM_LIBVIRT_URI" list | tee "$RUNNER_TEMP/evidence/before.txt"
+
+      - name: Plan
+        if: inputs.mode != 'list'
+        env:
+          GROUP: ${{ inputs.group }}
+        run: python3 -m scripts.odim_reaper --uri "$ODIM_LIBVIRT_URI" plan --group "$GROUP" | tee "$RUNNER_TEMP/evidence/plan.txt"
+
+      - name: Refuse while the pipeline is running
+        if: inputs.mode == 'apply'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 -m scripts.odim_reaper busy --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID"
+
+      - name: Remove
+        if: inputs.mode == 'apply'
+        env:
+          GROUP: ${{ inputs.group }}
+          CONFIRM: ${{ inputs.confirm }}
+        run: python3 -m scripts.odim_reaper --uri "$ODIM_LIBVIRT_URI" apply --group "$GROUP" --confirm "$CONFIRM" | tee "$RUNNER_TEMP/evidence/remove.txt"
+
+      - name: Host after
+        if: always() && inputs.mode == 'apply' && steps.tunnel.outcome == 'success'
+        run: python3 -m scripts.odim_reaper --uri "$ODIM_LIBVIRT_URI" list | tee "$RUNNER_TEMP/evidence/after.txt"
+
+      - name: Close the tunnel
+        if: always()
+        run: ssh -O exit -o ControlPath="$RUNNER_TEMP/odim/control" qemu || true
+
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cleanup-${{ github.run_id }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: ignore
