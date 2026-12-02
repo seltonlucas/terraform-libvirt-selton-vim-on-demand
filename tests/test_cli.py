@@ -388,7 +388,7 @@ class CLITests(unittest.TestCase):
             self.assertEqual(data["target_ref"], "main")
             self.assertEqual(data["core"], "free5gc")
             self.assertNotIn("SYNTHETIC_TOKEN", report.read_text())
-            self.assertEqual(methods, ["POST", "GET", "GET", "GET"])
+            self.assertEqual(methods, ["POST"] + ["GET"] * odim_dispatch.READBACK_ATTEMPTS)
 
 
     def test_the_context_step_exports_the_core_and_the_name_of_its_token_secret(self):

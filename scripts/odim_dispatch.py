@@ -8,6 +8,8 @@ import urllib.error
 import urllib.request
 
 API_VERSION = "2026-03-10"
+READBACK_ATTEMPTS = 5
+READBACK_SLEEP = 2
 
 
 def _build_payload(context, report, now=None):
@@ -113,7 +115,7 @@ def post_dispatch(payload, token, target, sender=None, sleep=time.sleep):
         raise DispatchUncertain("dispatch outcome unknown; reconcile before retry") from None
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
         raise DispatchUncertain("dispatch outcome unknown; reconcile before retry") from None
-    for attempt in range(3):
+    for attempt in range(READBACK_ATTEMPTS):
         try:
             request = urllib.request.Request(base + "/actions/runs/" + str(run_id), headers=headers)
             with sender(request, timeout=10) as response:
@@ -122,18 +124,23 @@ def post_dispatch(payload, token, target, sender=None, sleep=time.sleep):
                 run = json.loads(response.read())
             if not isinstance(run, dict):
                 raise ValueError("run response is not an object")
-            if run.get("id") != run_id or run.get("head_branch") != payload["ref"] or run.get("event") != "workflow_dispatch" or run.get("display_title") != "ODIM-" + payload["inputs"]["experiment_id"]:
+            if run.get("id") != run_id or run.get("head_branch") != payload["ref"] or run.get("event") != "workflow_dispatch":
                 raise DispatchUncertain("created run identity could not be verified", workflow_run_id=run_id, target_ref=payload["ref"], target_repository=repository)
-            return {
-                "status": "accepted",
-                "workflow_run_id": run_id,
-                "read_back_verified": True,
-                "target_repository": repository,
-                "target_ref": payload["ref"],
-            }
+            if run.get("display_title") == "ODIM-" + payload["inputs"]["experiment_id"]:
+                return {
+                    "status": "accepted",
+                    "workflow_run_id": run_id,
+                    "read_back_verified": True,
+                    "target_repository": repository,
+                    "target_ref": payload["ref"],
+                }
+            # Right after a dispatch GitHub still shows the workflow's own name; the run-name follows within seconds.
+            if attempt == READBACK_ATTEMPTS - 1:
+                raise DispatchUncertain("created run identity could not be verified", workflow_run_id=run_id, target_ref=payload["ref"], target_repository=repository)
+            sleep(READBACK_SLEEP)
         except DispatchUncertain:
             raise
         except (urllib.error.URLError, TimeoutError, OSError, ValueError):
-            if attempt < 2:
-                sleep(1)
+            if attempt < READBACK_ATTEMPTS - 1:
+                sleep(READBACK_SLEEP)
     raise DispatchUncertain("run was accepted but read-back failed; do not resend automatically", workflow_run_id=run_id, target_ref=payload["ref"], target_repository=repository)

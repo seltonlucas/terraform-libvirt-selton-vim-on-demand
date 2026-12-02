@@ -201,5 +201,48 @@ class CoreTargetTests(unittest.TestCase):
                 dispatch.post_dispatch(payload, "TOKEN", target, sender=lambda r, timeout: _Reply({}), sleep=lambda s: None)
 
 
+class ReadBackTimingTests(unittest.TestCase):
+    """GitHub reports the workflow's own name for about a second after a dispatch, then the run-name."""
+    TARGET = {"repository": "owner/core", "workflow": "run.yaml"}
+    GOOD = {"id": 7, "head_branch": "main", "event": "workflow_dispatch", "display_title": "ODIM-test-experiment"}
+
+    def post(self, runs):
+        calls, sleeps = [], []
+        def sender(request, timeout):
+            calls.append(request.get_method())
+            if request.get_method() == "POST":
+                return _Reply({"workflow_run_id": 7})
+            return _Reply(runs[min(calls.count("GET") - 1, len(runs) - 1)])
+        payload = dispatch.build_payload(context_fixture(), report_fixture())
+        try:
+            return dispatch.post_dispatch(payload, "TOKEN", self.TARGET, sender=sender, sleep=sleeps.append), calls, sleeps, None
+        except dispatch.DispatchUncertain as error:
+            return None, calls, sleeps, error
+
+    def test_a_title_that_is_not_set_yet_is_waited_for(self):
+        early = dict(self.GOOD, display_title="Deploy functions")
+        result, calls, sleeps, error = self.post([early, early, self.GOOD])
+        self.assertIsNone(error)
+        self.assertEqual(result["status"], "accepted")
+        self.assertEqual(calls, ["POST", "GET", "GET", "GET"])
+        self.assertEqual(len(sleeps), 2)
+
+    def test_a_title_that_never_matches_is_unknown_and_never_resends(self):
+        wrong = dict(self.GOOD, display_title="somebody else's run")
+        result, calls, sleeps, error = self.post([wrong])
+        self.assertIsNotNone(error)
+        self.assertEqual(error.workflow_run_id, 7)
+        self.assertEqual(calls.count("POST"), 1)
+        self.assertEqual(calls.count("GET"), dispatch.READBACK_ATTEMPTS)
+
+    def test_a_wrong_branch_event_or_id_is_not_waited_for(self):
+        for field, value in (("head_branch", "other"), ("event", "push"), ("id", 8)):
+            with self.subTest(field=field):
+                result, calls, sleeps, error = self.post([dict(self.GOOD, **{field: value})])
+                self.assertIsNotNone(error)
+                self.assertEqual(calls, ["POST", "GET"])
+                self.assertEqual(sleeps, [])
+
+
 if __name__ == "__main__":
     unittest.main()
