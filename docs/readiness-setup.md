@@ -31,7 +31,7 @@ The existing proxy, QEMU-host and OSM secrets remain necessary. Additional confi
 |---|---|
 | P1 and P2 SSH gate | `CLUSTER_PASSWORD` or `CLUSTER_SSH_KEY` in each repository running the corresponding pipeline |
 | Image login user | `cluster_user`, default `packer`; probe commands require non-interactive sudo |
-| Automatic P1-to-core dispatch | `CORE_DISPATCH_TOKEN`, authorized to create workflow_dispatch in the repository of the chosen core |
+| Automatic P1-to-core dispatch | the core's own secret (for example `FREE5GC_DISPATCH_TOKEN`, named by `token_secret` in `cores.json`), authorized to create workflow_dispatch in the repository of that core |
 
 Prefer a dedicated token or GitHub App installation with the minimum necessary access. Fine-grained dispatch authorization requires Actions write permission in the target repository. The personal token used by the agent for commits was not copied into CI secrets. Do not assume the source repository GITHUB_TOKEN is authorized to another repository.
 

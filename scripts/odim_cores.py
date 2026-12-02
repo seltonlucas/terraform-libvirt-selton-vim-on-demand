@@ -10,7 +10,8 @@ OWNER = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
 REPOSITORY_NAME = re.compile(r"[A-Za-z0-9._-]{1,100}")
 WORKFLOW = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,100}\.ya?ml")
 REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,127}")
-ENTRY_KEYS = {"repository", "workflow", "ref"}
+TOKEN_SECRET = re.compile(r"[A-Z][A-Z0-9_]{0,60}_DISPATCH_TOKEN")
+ENTRY_KEYS = {"repository", "workflow", "ref", "token_secret"}
 
 
 def valid_ref(ref):
@@ -28,6 +29,10 @@ def valid_workflow(value):
     return isinstance(value, str) and bool(WORKFLOW.fullmatch(value))
 
 
+def valid_token_secret(value):
+    return isinstance(value, str) and bool(TOKEN_SECRET.fullmatch(value))
+
+
 def load(path=None):
     path = Path(path) if path else DEFAULT_PATH
     try:
@@ -41,9 +46,9 @@ def load(path=None):
         if not CORE.fullmatch(name):
             raise ValueError("invalid core name in the registry")
         if not isinstance(entry, dict) or set(entry) != ENTRY_KEYS:
-            raise ValueError("core " + name + " must have exactly repository, workflow and ref")
-        if not valid_repository(entry["repository"]) or not valid_workflow(entry["workflow"]) or not valid_ref(entry["ref"]):
-            raise ValueError("core " + name + " has an invalid repository, workflow or ref")
+            raise ValueError("core " + name + " must have exactly repository, workflow, ref and token_secret")
+        if not valid_repository(entry["repository"]) or not valid_workflow(entry["workflow"]) or not valid_ref(entry["ref"]) or not valid_token_secret(entry["token_secret"]):
+            raise ValueError("core " + name + " has an invalid repository, workflow, ref or token secret")
     return registry
 
 

@@ -102,7 +102,7 @@ def normalize_event(stage, event_name, event, run_id, run_attempt):
         if requested != "" and (not dispatch or not odim_cores.valid_ref(requested)):
             raise ValueError("invalid core_ref")
         ref = requested or (odim_cores.resolve(core)["ref"] if dispatch else "")
-        result.update({"core": core, "core_ref": ref, "terraform": terraform_inputs(payload), "provision_guest": boolean(payload.get("provision_guest", False), "provision_guest")})
+        result.update({"core": core, "core_ref": ref, "core_token_secret": odim_cores.resolve(core)["token_secret"] if dispatch else "", "terraform": terraform_inputs(payload), "provision_guest": boolean(payload.get("provision_guest", False), "provision_guest")})
     return result
 
 

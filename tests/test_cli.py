@@ -391,6 +391,24 @@ class CLITests(unittest.TestCase):
             self.assertEqual(methods, ["POST", "GET", "GET", "GET"])
 
 
+    def test_the_context_step_exports_the_core_and_the_name_of_its_token_secret(self):
+        import base64
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            event = folder / "event.json"
+            config = base64.b64encode(b"nsName: x\n").decode()
+            inputs = {"terraform_variables": "config={}", "cluster_name": "cp", "config_base64": config}
+            results = {}
+            for label, extra in (("with", {"core": "free5gc"}), ("without", {})):
+                event.write_text(json.dumps({"inputs": dict(inputs, **extra)}))
+                github_env = folder / (label + ".env")
+                env = dict(os.environ, GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_EVENT_PATH=str(event), GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="1", GITHUB_ENV=str(github_env))
+                process = subprocess.run([sys.executable, "-m", "scripts.odim_ci", "--context", str(folder / (label + ".json")), "context", "p1"], cwd=ROOT, env=env, capture_output=True, text=True)
+                self.assertEqual(process.returncode, 0, process.stderr)
+                results[label] = dict(line.split("=", 1) for line in github_env.read_text().splitlines())
+            self.assertEqual((results["with"]["ODIM_CORE"], results["with"]["ODIM_CORE_REF"], results["with"]["ODIM_CORE_TOKEN_SECRET"]), ("free5gc", "main", "FREE5GC_DISPATCH_TOKEN"))
+            self.assertEqual((results["without"]["ODIM_CORE"], results["without"]["ODIM_CORE_TOKEN_SECRET"]), ("", ""))
+
     def test_the_dispatch_goes_to_the_repository_of_the_chosen_core(self):
         from unittest.mock import patch
         from scripts import odim_ci, odim_cores
@@ -398,8 +416,8 @@ class CLITests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
             registry = folder / "cores.json"
-            registry.write_text(json.dumps({"cores": {"free5gc": {"repository": "owner/free5gc-osm", "workflow": "deploy.yaml", "ref": "main"},
-                                                     "open5gs": {"repository": "owner/open5gs-osm", "workflow": "run.yml", "ref": "stable"}}}))
+            registry.write_text(json.dumps({"cores": {"free5gc": {"repository": "owner/free5gc-osm", "workflow": "deploy.yaml", "ref": "main", "token_secret": "FREE5GC_DISPATCH_TOKEN"},
+                                                     "open5gs": {"repository": "owner/open5gs-osm", "workflow": "run.yml", "ref": "stable", "token_secret": "OPEN5GS_DISPATCH_TOKEN"}}}))
             data = dict(context_fixture(), core="open5gs", core_ref="stable")
             context, readiness, report = (folder / name for name in ("context.json", "readiness.json", "dispatch.json"))
             context.write_text(json.dumps(data)); readiness.write_text(json.dumps(report_fixture()))
@@ -410,7 +428,7 @@ class CLITests(unittest.TestCase):
             with patch.object(odim_cores, "DEFAULT_PATH", registry), patch.dict(os.environ, {"ODIM_DISPATCH_TOKEN": "SYNTHETIC_TOKEN"}), patch.object(odim_ci, "post_dispatch", side_effect=post), patch("sys.stdout", new_callable=io.StringIO):
                 code = odim_ci.main(["--context", str(context), "dispatch", "--readiness-report", str(readiness), "--report", str(report)])
             self.assertEqual(code, 0)
-            self.assertEqual(seen["target"], {"repository": "owner/open5gs-osm", "workflow": "run.yml", "ref": "stable"})
+            self.assertEqual(seen["target"], {"repository": "owner/open5gs-osm", "workflow": "run.yml", "ref": "stable", "token_secret": "OPEN5GS_DISPATCH_TOKEN"})
             self.assertEqual(seen["payload"]["ref"], "stable")
             self.assertEqual(json.loads(report.read_text())["core"], "open5gs")
 

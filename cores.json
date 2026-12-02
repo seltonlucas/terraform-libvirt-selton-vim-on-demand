@@ -3,7 +3,8 @@
     "free5gc": {
       "repository": "seltonlucas/free5gc-osm",
       "workflow": "deploy.yaml",
-      "ref": "main"
+      "ref": "main",
+      "token_secret": "FREE5GC_DISPATCH_TOKEN"
     }
   }
 }

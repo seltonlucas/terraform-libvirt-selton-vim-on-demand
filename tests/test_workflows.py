@@ -217,14 +217,16 @@ class CoreHandoffWiringTests(unittest.TestCase):
     def test_the_handoff_runs_only_when_a_core_is_chosen(self):
         dispatch = self.text.split("name: Dispatch the core after readiness", 1)[1].split("      - name:", 1)[0]
         self.assertIn("env.ODIM_CORE != ''", dispatch)
-        self.assertIn("secrets.CORE_DISPATCH_TOKEN", dispatch)
+        self.assertIn("secrets[env.ODIM_CORE_TOKEN_SECRET]", dispatch)
         disabled = self.text.split("name: Record disabled core handoff", 1)[1].split("      - name:", 1)[0]
         self.assertIn("env.ODIM_CORE == ''", disabled)
 
     def test_the_token_is_checked_before_anything_is_provisioned(self):
         check = self.text.split("name: Check handoff credentials before provisioning", 1)[1].split("      - name:", 1)[0]
         self.assertIn('-n "$ODIM_CORE"', check)
-        self.assertIn("CORE_DISPATCH_TOKEN", check)
+        self.assertIn("secrets[env.ODIM_CORE_TOKEN_SECRET]", check)
+        self.assertIn("$ODIM_CORE_TOKEN_SECRET secret is required", check)
+        self.assertNotIn("CORE_DISPATCH_TOKEN", self.text.replace("ODIM_CORE_TOKEN_SECRET", ""))
         self.assertNotIn("FREE5GC_DISPATCH_TOKEN", self.text)
 
 

@@ -5,7 +5,7 @@ P1 builds the cluster and, when asked, hands it over to a 5G core pipeline. Each
 ```json
 {
   "cores": {
-    "free5gc": {"repository": "seltonlucas/free5gc-osm", "workflow": "deploy.yaml", "ref": "main"}
+    "free5gc": {"repository": "seltonlucas/free5gc-osm", "workflow": "deploy.yaml", "ref": "main", "token_secret": "FREE5GC_DISPATCH_TOKEN"}
   }
 }
 ```
@@ -16,6 +16,7 @@ P1 builds the cluster and, when asked, hands it over to a 5G core pipeline. Each
 | `repository` | `owner/name` of the core repository. |
 | `workflow` | File name of the workflow to dispatch in that repository. |
 | `ref` | Branch dispatched by default. |
+| `token_secret` | Name of the repository secret in the Terraform repository that holds the token for this core's repository. Must end in `_DISPATCH_TOKEN`, so an entry cannot point at an unrelated secret. |
 
 ## Choosing a core
 
@@ -24,7 +25,7 @@ Start P1 with `core=free5gc` (or put `"core": "free5gc"` in a `repository_dispat
 - `core_ref` runs another branch of the core repository, for testing. It needs a `core`.
 - An unknown core is refused before anything is provisioned.
 - `cluster_name` and `config_base64` are required with a core: they are what the core receives.
-- The secret `CORE_DISPATCH_TOKEN` must exist; it is checked before provisioning starts. A fine-grained token can cover several core repositories.
+- The core's own secret (`token_secret`, for example `FREE5GC_DISPATCH_TOKEN`) must exist **in the Terraform repository**; it is checked before provisioning starts, and the message names the missing secret. One token per core repository keeps each token as narrow as possible.
 - `dispatch_free5gc` and `free5gc_ref` no longer exist and are rejected.
 
 ## What a core repository must provide
@@ -40,8 +41,8 @@ A core repository should also offer a teardown workflow, so what a core leaves i
 ## Adding a core
 
 1. Create the core repository with a workflow meeting the contract above, and check that it runs when dispatched by hand with those inputs.
-2. Give `CORE_DISPATCH_TOKEN` access to it.
-3. Add the entry to `cores.json` in a pull request. The registry is validated on load (name, `owner/name`, a plain `.yaml` or `.yml` file name, a safe branch name, no other keys), and a malformed registry stops the run before any VM is created.
+2. Create a fine-grained token with Actions read and write on that repository only, and save it as a secret in the Terraform repository under the name you put in `token_secret` (for example `OPEN5GS_DISPATCH_TOKEN`).
+3. Add the entry to `cores.json` in a pull request. The registry is validated on load (name, `owner/name`, a plain `.yaml` or `.yml` file name, a safe branch name, a `..._DISPATCH_TOKEN` secret name, no other keys), and a malformed registry stops the run before any VM is created.
 4. Run P1 with `core=<name>` and `core_ref=<branch>` first, then merge when the handoff behaves.
 
 Only the registry names a core. No P1 script or workflow mentions one.
