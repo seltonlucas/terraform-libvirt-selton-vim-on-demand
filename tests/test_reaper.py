@@ -23,7 +23,7 @@ class FakeVirsh:
 
     def __init__(self, refuse=(), lag=False):
         self.domains, self.networks, self.pools, self.log, self.refuse = {}, set(), {}, [], set(refuse)
-        self.ro_log, self.inactive, self.bridges = [], set(), {}
+        self.ro_log, self.inactive, self.bridges, self.forward = [], set(), {}, {}
 
     def add_group(self, group, node, running=True, with_domain=True, extra_networks=()):
         path = "%s/%s" % (ROOT, group)
@@ -55,7 +55,8 @@ class FakeVirsh:
         elif verb == "pool-list":
             out = "\n".join(sorted(p for p in self.pools if "--all" in rest or p not in self.inactive)) + "\n\n"
         elif verb == "net-dumpxml":
-            out = "<network><name>%s</name><bridge name='%s'/></network>" % (rest[0], self.bridges.get(rest[0], "vbr-" + rest[0]))
+            fwd = "<forward mode='%s'/>" % self.forward[rest[0]] if rest[0] in self.forward else ""
+            out = "<network><name>%s</name>%s<bridge name='%s'/></network>" % (rest[0], fwd, self.bridges.get(rest[0], "vbr-" + rest[0]))
         elif verb == "dumpxml":
             out = self.domains[rest[0]]["xml"]
         elif verb == "domstate":
@@ -395,7 +396,7 @@ class ReviewFindingTests(unittest.TestCase):
     def test_a_foreign_domain_using_a_volume_of_the_pool_by_reference_stops_everything(self):
         fake = FakeVirsh(); fake.add_group("cp", "cp01")
         foreign(fake, "other", "<disk type='volume' device='disk'><source pool='pool-cp' volume='ubuntuqcow-cp01'/></disk>")
-        self.refused(fake, "pool-cp")
+        self.refused(fake, "disks outside the pool")
 
     def test_a_foreign_domain_with_a_backing_file_in_the_pool_stops_everything(self):
         fake = FakeVirsh(); fake.add_group("cp", "cp01")
@@ -407,10 +408,15 @@ class ReviewFindingTests(unittest.TestCase):
         foreign(fake, "other", "<filesystem type='mount'><source dir='%s/cp/share'/></filesystem>" % ROOT, files=())
         self.refused(fake, "other")
 
-    def test_a_group_domain_that_uses_the_pool_by_reference_is_not_silently_orphaned(self):
+    def test_a_volume_reference_to_a_volume_the_pool_does_not_have_stops_everything(self):
         fake = FakeVirsh(); fake.add_group("cp", "cp01")
-        fake.domains["cp01"]["xml"] = domain_xml("cp01", [], ["cp01-net"], extra="<disk type='volume' device='disk'><source pool='pool-cp' volume='ubuntuqcow-cp01'/></disk>")
-        self.refused(fake, "pool-cp")
+        fake.domains["cp01"]["xml"] = domain_xml("cp01", [], ["cp01-net"], extra="<disk type='volume' device='disk'><source pool='pool-cp' volume='ghost'/></disk>")
+        self.refused(fake, "not a volume")
+
+    def test_a_volume_reference_into_another_pool_is_a_foreign_disk(self):
+        fake = FakeVirsh(); fake.add_group("cp", "cp01")
+        fake.domains["cp01"]["xml"] = domain_xml("cp01", ["%s/cp/ubuntuqcow-cp01" % ROOT], ["cp01-net"], extra="<disk type='volume' device='disk'><source pool='pool-other' volume='data'/></disk>")
+        self.refused(fake, "disks outside the pool")
 
     def test_a_disk_that_is_not_a_volume_of_the_pool_stops_everything(self):
         for path in ("%s/cp/sub/disk.qcow2" % ROOT, "%s/cp/unlisted.qcow2" % ROOT):
@@ -422,6 +428,39 @@ class ReviewFindingTests(unittest.TestCase):
         fake = FakeVirsh(); fake.add_group("cp", "cp01")
         foreign(fake, "other", "<interface type='bridge'><source bridge='vbr-cp01-net'/></interface>")
         self.refused(fake, "shared")
+
+    def test_a_network_that_forwards_onto_a_shared_host_bridge_is_not_blocked_by_other_guests_on_that_bridge(self):
+        fake = FakeVirsh(); fake.add_group("cp", "cp01")
+        fake.forward["cp01-net"] = "bridge"; fake.bridges["cp01-net"] = "br0"
+        foreign(fake, "other", "<interface type='bridge'><source bridge='br0'/></interface>")
+        code, out, err = cli(fake, "apply", "--group", "cp", "--confirm", "cp")
+        self.assertEqual(code, 0, err)
+        self.assertIn("other", fake.domains)
+        self.assertNotIn("cp01-net", fake.networks)
+
+    def test_a_guest_attached_by_network_name_blocks_the_removal_whatever_the_interface_type(self):
+        fake = FakeVirsh(); fake.add_group("cp", "cp01")
+        fake.forward["cp01-net"] = "bridge"; fake.bridges["cp01-net"] = "br0"
+        foreign(fake, "other", "<interface type='bridge'><source network='cp01-net' bridge='br0'/></interface>")
+        self.refused(fake, "shared")
+
+    def test_the_domain_shape_real_libvirt_reports_is_accepted_and_removed(self):
+        fake = FakeVirsh(); fake.add_group("cp", "cp01")
+        fake.forward["cp01-net"] = "bridge"; fake.bridges["cp01-net"] = "br0"
+        fake.domains["cp01"]["xml"] = (
+            "<domain type='kvm'><name>cp01</name><devices>"
+            "<disk type='volume' device='disk'><driver name='qemu' type='qcow2'/><source pool='pool-cp' volume='ubuntuqcow-cp01' index='2'/><backingStore/><target dev='vda' bus='virtio'/></disk>"
+            "<disk type='file' device='cdrom'><source file='%s/cp/cp01-commoninit.iso' index='1'/><backingStore/><target dev='hdd' bus='ide'/></disk>"
+            "<interface type='bridge'><source network='cp01-net' portid='x' bridge='br0'/><target dev='vnet0'/></interface>"
+            "<channel type='unix'><source mode='bind' path='/run/libvirt/qemu/channel/1-cp01/org.qemu.guest_agent.0'/></channel>"
+            "</devices></domain>" % ROOT)
+        code, out, err = cli(fake, "plan", "--group", "cp")
+        self.assertEqual(code, 0, err)
+        for needle in ("domain  cp01", "network cp01-net", "pool    pool-cp"):
+            self.assertIn(needle, out)
+        code, out, err = cli(fake, "apply", "--group", "cp", "--confirm", "cp")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(fake.snapshot(), ([], [], [], {}))
 
     def test_a_pool_that_is_not_a_directory_pool_stops_everything(self):
         fake = FakeVirsh(); fake.add_group("cp", "cp01")
