@@ -76,3 +76,4 @@ To add an image, copy `<name>.qcow2` and `<name>.sha256` (`sha256sum` format) in
 5. Variables `ODIM_LIBVIRT_TUNNEL`, `ODIM_KNOWN_HOSTS`.
 6. All secrets above.
 7. Dispatch with `provision_guest=true` and a `config` that uses an image with `qemu-guest-agent`.
+8. Leftover VMs of a group are removed with the `VM cleanup` workflow (same secrets and pinned host keys; `docs/cleanup.md`).
