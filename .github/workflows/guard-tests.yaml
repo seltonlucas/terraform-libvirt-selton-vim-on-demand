@@ -1,18 +1,21 @@
 name: ODIM guard offline tests
 on:
-  push:
-    branches: [ci/readiness-gated-dispatch]
-    paths: ["scripts/**", "tests/**", ".github/workflows/guard-tests.yaml"]
   pull_request:
-    branches: [metrics]
-    paths: ["scripts/**", "tests/**", ".github/workflows/**"]
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 jobs:
   unit-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - name: Offline unit and fake-transport integration tests
+      - name: Check out the repository
+        uses: actions/checkout@v4
+      - name: Run the offline tests
         run: python3 -m unittest discover -s tests -v

@@ -4,6 +4,14 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def load_workflow(name):
+    import yaml
+    document = yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
+    if True in document:  # YAML 1.1 reads the key "on" as a boolean
+        document["on"] = document.pop(True)
+    return document
+
+
 class WorkflowWiringTests(unittest.TestCase):
     def test_p2_monitor_passes_only_the_optional_explicit_ca_path(self):
         path = ROOT / ".github/workflows/deploy.yaml"
@@ -125,6 +133,14 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("unittest discover", text)
         for forbidden in ["terraform apply", "terraform destroy", "workflow run", "odim_ci dispatch"]:
             self.assertNotIn(forbidden, text)
+
+    def test_guard_workflow_runs_for_pull_requests_and_pushes_to_main_and_by_hand(self):
+        document = load_workflow("guard-tests.yaml")
+        self.assertEqual(document["on"], {"pull_request": {"branches": ["main"]}, "push": {"branches": ["main"]}, "workflow_dispatch": None})
+        self.assertEqual(document["permissions"], {"contents": "read"})
+        self.assertEqual(document["defaults"], {"run": {"shell": "bash"}})
+        steps = document["jobs"]["unit-tests"]["steps"]
+        self.assertEqual([step["name"] for step in steps], ["Check out the repository", "Run the offline tests"])
 
 
 
