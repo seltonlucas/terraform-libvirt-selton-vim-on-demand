@@ -19,6 +19,10 @@ def ondemand_steps():
     return next(iter(load_workflow("ondemand.yaml")["jobs"].values()))["steps"]
 
 
+def ondemand_step(name):
+    return next(step for step in ondemand_steps() if step["name"] == name)
+
+
 class WorkflowWiringTests(unittest.TestCase):
     def test_p2_monitor_passes_only_the_optional_explicit_ca_path(self):
         path = ROOT / ".github/workflows/deploy.yaml"
@@ -87,6 +91,23 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("StrictHostKeyChecking $STRICT", step)
         self.assertNotIn("StrictHostKeyChecking no", step)
         self.assertIn("User $QEMU_USER", step)
+
+    def test_the_ssh_files_are_private_from_the_start_and_keys_are_written_with_printf(self):
+        run = ondemand_step("Configure SSH")["run"]
+        self.assertLess(run.index("umask 077"), run.index("mkdir -p ~/.ssh"))
+        for variable in ("SSH_KEY", "QEMU_KEY", "KNOWN_HOSTS", "CLUSTER_SSH_KEY"):
+            self.assertIn("printf '%s\\n' \"$" + variable + "\" > ", run, variable)
+            self.assertNotIn("echo \"$" + variable + "\"", run, variable)
+
+    def test_known_hosts_come_from_a_variable_or_a_secret_and_the_lenient_default_warns(self):
+        step = ondemand_step("Configure SSH")
+        self.assertEqual(step["env"]["KNOWN_HOSTS"], "${{ vars.ODIM_KNOWN_HOSTS || secrets.ODIM_KNOWN_HOSTS }}")
+        self.assertNotIn("QEMU_PORT", step["env"])
+        warnings = [line for line in step["run"].splitlines() if "::warning::" in line]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("host keys are not verified", warnings[0])
+        self.assertIn("STRICT=no", step["run"], "without pinned host keys the run stays lenient, as before")
+        self.assertIn("STRICT=yes", step["run"])
 
     def test_state_copy_to_the_host_is_optional(self):
         text = (ROOT / ".github/workflows/ondemand.yaml").read_text()

@@ -82,16 +82,18 @@ jobs:
 
       - name: Configure SSH
         run: |
+          umask 077
           mkdir -p ~/.ssh/
-          echo "$SSH_KEY" > ~/.ssh/proxy.key
-          chmod 600 ~/.ssh/proxy.key
-          echo "$QEMU_KEY" > ~/.ssh/qemu.key
-          chmod 600 ~/.ssh/qemu.key
-          # Pin the host keys when ODIM_KNOWN_HOSTS (a repository variable, public keys only) is set.
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/proxy.key
+          printf '%s\n' "$QEMU_KEY" > ~/.ssh/qemu.key
+          chmod 600 ~/.ssh/proxy.key ~/.ssh/qemu.key
+          # Pin the host keys when ODIM_KNOWN_HOSTS (a variable or a secret, public keys only) is set.
           STRICT=no
           if [ -n "$KNOWN_HOSTS" ]; then
-            printf "%s\n" "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+            printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
             STRICT=yes
+          else
+            echo "::warning::ODIM_KNOWN_HOSTS is not set, so SSH host keys are not verified"
           fi
           cat >>~/.ssh/config <<END
           Host proxy
@@ -108,7 +110,7 @@ jobs:
             ProxyJump proxy
           END
           if [ -n "$CLUSTER_SSH_KEY" ]; then
-            printf "%s\n" "$CLUSTER_SSH_KEY" > ~/.ssh/cluster.key
+            printf '%s\n' "$CLUSTER_SSH_KEY" > ~/.ssh/cluster.key
             chmod 600 ~/.ssh/cluster.key
             echo "ODIM_SSH_IDENTITY=$HOME/.ssh/cluster.key" >> "$GITHUB_ENV"
           fi
@@ -120,7 +122,7 @@ jobs:
           QEMU_USER: ${{ secrets.USERNAME }}
           QEMU_HOST: ${{ secrets.HOST }}
           QEMU_KEY: ${{ secrets.KEY }}
-          KNOWN_HOSTS: ${{ vars.ODIM_KNOWN_HOSTS }}
+          KNOWN_HOSTS: ${{ vars.ODIM_KNOWN_HOSTS || secrets.ODIM_KNOWN_HOSTS }}
           CLUSTER_SSH_KEY: ${{ secrets.CLUSTER_SSH_KEY }}
 
       - name: Check handoff credentials before provisioning
