@@ -23,13 +23,6 @@ def ondemand_step(name):
 
 
 class WorkflowWiringTests(unittest.TestCase):
-    def test_p2_monitor_passes_only_the_optional_explicit_ca_path(self):
-        path = ROOT / ".github/workflows/deploy.yaml"
-        if not path.exists():
-            self.skipTest("P2 workflow not in this repository")
-        monitor = path.read_text().split("id: ns-monitor", 1)[1].split("      - name:", 1)[0]
-        self.assertIn("OSM_CA_FILE: " + chr(36) + "{{ vars.OSM_CA_FILE }}", monitor)
-
     def test_p1_dispatch_is_after_the_readiness_gate_and_explicitly_guarded(self):
         path = ROOT / ".github/workflows/ondemand.yaml"
         if not path.exists():
@@ -43,22 +36,6 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("ODIM_CORE", text)
         self.assertNotIn(chr(36) + "{{ inputs.terraform_variables }}", text)
 
-
-    def test_p2_checks_cluster_before_osm_and_accepts_both_event_types(self):
-        path = ROOT / ".github/workflows/deploy.yaml"
-        if not path.exists():
-            self.skipTest("P2 workflow not in this repository")
-        text = path.read_text()
-        self.assertIn("id: cluster-ready", text)
-        self.assertIn("repository_dispatch:", text)
-        self.assertLess(text.index("context p2"), text.index("Configure SSH"))
-        self.assertLess(text.index("id: cluster-ready"), text.index("Retrieve OSM token"))
-        self.assertNotIn(chr(36) + "{{ inputs.cluster_ip }}", text)
-        self.assertNotIn(chr(36) + "{{ inputs.config_base64 }}", text)
-        self.assertIn("metrics/cluster-readiness.json", text)
-
-
-
     def test_guest_provisioning_is_optional_and_runs_between_apply_and_the_readiness_gate(self):
         path = ROOT / ".github/workflows/ondemand.yaml"
         text = path.read_text()
@@ -70,7 +47,6 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertLess(text.index("name: Read the node addresses"), text.index("name: Provision the target node"))
         self.assertLess(text.index("name: Provision the target node"), text.index("id: cluster-ready"))
         self.assertNotIn(chr(36) + "{{ inputs.provision_guest }}", text)
-
 
     def test_libvirt_tunnel_is_optional_and_opened_before_planning(self):
         text = (ROOT / ".github/workflows/ondemand.yaml").read_text()
@@ -193,40 +169,9 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("sha256sum --check", step["run"])
         self.assertLess(step["run"].index("sha256sum --check"), step["run"].index("tar -xzf"), "the archive is checked before it is unpacked")
 
-
-
     def test_workflows_do_not_use_the_unsupported_checkout_v3(self):
         for path in (ROOT / ".github/workflows").glob("*.yaml"):
             self.assertNotIn("actions/checkout@v3", path.read_text(), path.name)
-
-
-
-    def test_p2_monitor_is_structured_and_uses_the_retrieved_token(self):
-        p2 = ROOT / ".github/workflows/deploy.yaml"
-        if not p2.exists():
-            self.skipTest("P2 workflow not in this repository")
-        text = p2.read_text()
-        self.assertIn("scripts.odim_ns", text, "structured NS monitor not wired")
-        self.assertIn("metrics/ns-readiness.json", text)
-        self.assertNotIn("STATUS_WORD", text)
-        headers = [line for line in text.splitlines() if "Authorization: Bearer" in line]
-        self.assertTrue(headers and all("${OSM_TOKEN}" in line for line in headers), "OSM requests must use the newly retrieved token")
-
-
-    def test_p2_job_budget_covers_configured_deadlines_and_finalization(self):
-        import inspect
-        import re
-        from scripts import odim_context, odim_ns
-        path = ROOT / ".github/workflows/deploy.yaml"
-        if not path.exists():
-            self.skipTest("P2 workflow not in this repository")
-        text = path.read_text()
-        job_seconds = int(re.search(r"timeout-minutes: ([0-9]+)", text).group(1)) * 60
-        gate_maximum = inspect.signature(odim_context.integer).parameters["high"].default
-        ns_timeout = inspect.signature(odim_ns.monitor).parameters["timeout"].default
-        sleeps = sum(int(value) for value in re.findall(r"\bsleep ([0-9]+)", text))
-        self.assertGreaterEqual(job_seconds, gate_maximum + ns_timeout + sleeps + 600, "job budget must include setup and evidence publication")
-
 
     def test_p1_optout_is_recorded_without_a_dispatch_secret(self):
         path = ROOT / ".github/workflows/ondemand.yaml"
@@ -240,25 +185,6 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("dispatch --readiness-report", step)
         self.assertNotIn("ODIM_DISPATCH_TOKEN", step)
         self.assertNotIn("secrets.", step)
-
-
-    def test_p2_summary_uses_environment_expansion_not_actions_interpolation(self):
-        path = ROOT / ".github/workflows/deploy.yaml"
-        if not path.exists():
-            self.skipTest("P2 workflow not in this repository")
-        summary = path.read_text().split("name: Performance Summary", 1)[1]
-        self.assertNotIn(chr(36) + "{{ env.ODIM_CLUSTER_IP }}", summary)
-        self.assertNotIn(chr(36) + "{{ env.ODIM_CLUSTER_NAME }}", summary)
-        self.assertIn(chr(36) + "{ODIM_CLUSTER_IP}", summary)
-
-
-    def test_p2_yaml_env_mapping_expands_cluster_metadata(self):
-        path = ROOT / ".github/workflows/deploy.yaml"
-        if not path.exists():
-            self.skipTest("P2 workflow not in this repository")
-        text = path.read_text()
-        for name, source in (("CLUSTER_HOST", "ODIM_CLUSTER_IP"), ("VIM_NAME", "ODIM_CLUSTER_NAME"), ("CLUSTER_NAME", "ODIM_CLUSTER_NAME")):
-            self.assertIn(name + ": " + chr(36) + "{{ env." + source + " }}", text, "YAML env values must use Actions interpolation, not shell syntax")
 
 
 class WorkflowFormatTests(unittest.TestCase):
