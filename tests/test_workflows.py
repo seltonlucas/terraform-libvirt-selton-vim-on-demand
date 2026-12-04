@@ -2,7 +2,6 @@ from pathlib import Path
 import re
 import unittest
 
-from scripts import odim_experiment
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -185,7 +184,14 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertEqual(document["permissions"], {"contents": "read"})
         self.assertEqual(document["defaults"], {"run": {"shell": "bash"}})
         steps = document["jobs"]["unit-tests"]["steps"]
-        self.assertEqual([step["name"] for step in steps], ["Check out the repository", "Run the offline tests"])
+        self.assertEqual([step["name"] for step in steps], ["Check out the repository", "Lint the workflows", "Install PyYAML when the runner lacks it", "Run the offline tests"])
+
+    def test_the_workflow_linter_is_pinned_by_version_and_checksum(self):
+        step = next(s for s in load_workflow("guard-tests.yaml")["jobs"]["unit-tests"]["steps"] if s["name"] == "Lint the workflows")
+        self.assertRegex(step["env"]["ACTIONLINT_VERSION"], r"^\d+\.\d+\.\d+$")
+        self.assertRegex(step["env"]["ACTIONLINT_SHA256"], r"^[0-9a-f]{64}$")
+        self.assertIn("sha256sum --check", step["run"])
+        self.assertLess(step["run"].index("sha256sum --check"), step["run"].index("tar -xzf"), "the archive is checked before it is unpacked")
 
 
 
@@ -283,14 +289,12 @@ class WorkflowFormatTests(unittest.TestCase):
     def test_the_single_job_is_named_after_what_it_does(self):
         self.assertEqual(list(load_workflow("ondemand.yaml")["jobs"]), ["provision"])
 
-    def test_step_names_are_sentence_case_except_the_ones_the_experiment_runner_looks_up(self):
-        proper_nouns = {"Terraform", "SSH", "Kubernetes"}
+    def test_step_names_are_sentence_case(self):
+        proper_nouns = {"Terraform", "SSH", "Kubernetes", "PyYAML"}
         for workflow in ("ondemand.yaml", "cleanup.yaml", "terraform.yaml", "guard-tests.yaml"):
             for job in load_workflow(workflow)["jobs"].values():
                 for step in job["steps"]:
                     name = step.get("name", "<unnamed step using %s>" % step.get("uses"))
-                    if name in odim_experiment.STEPS:
-                        continue
                     first, *rest = name.split()
                     self.assertTrue(first[0].isupper(), workflow + ": " + name)
                     self.assertEqual([word for word in rest if word[0].isupper() and word not in proper_nouns], [], workflow + ": " + name)
