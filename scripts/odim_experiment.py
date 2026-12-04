@@ -2,6 +2,7 @@
 # Runs are sequential on purpose: one host, one lab, and a failed run stops the series.
 import argparse
 import datetime
+import http.client
 import io
 import json
 import os
@@ -102,7 +103,8 @@ class Api:
             if error.status == 429 or error.status >= 500:
                 raise _Transient(message) from None
             raise ExperimentError(message) from None
-        except (urllib.error.URLError, OSError) as error:
+        except (urllib.error.URLError, http.client.HTTPException, OSError) as error:
+            # HTTPException: an answer cut short or garbled on the way; a read is repeated like any other transient failure.
             raise _Transient("GitHub API unreachable (%s)" % type(error).__name__) from None
 
     def json(self, path):

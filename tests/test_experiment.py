@@ -46,6 +46,14 @@ def fake_github(testcase, state):
                 self.close_connection = True
                 self.connection.shutdown(2)
                 return
+            if state.get("truncate_gets", 0) > 0:
+                state["truncate_gets"] -= 1
+                self.send_response(200)
+                self.send_header("Content-Length", "100")
+                self.end_headers()
+                self.wfile.write(b"{")
+                self.close_connection = True
+                return
             if state.get("fail_gets", 0) > 0:
                 state["fail_gets"] -= 1
                 return self._send(state.get("fail_status", 502))
@@ -197,6 +205,16 @@ class ExperimentTests(unittest.TestCase):
         self.state["drop_gets"] = 2
         self.assertEqual(self.fast_api().json("/repos/%s/actions/runs/77" % REPO)["id"], 77)
         self.assertEqual(len(self.state["gets"]), 3)
+
+    def test_answers_cut_short_on_reads_are_retried(self):
+        self.state["truncate_gets"] = 2
+        self.assertEqual(self.fast_api().json("/repos/%s/actions/runs/77" % REPO)["id"], 77)
+        self.assertEqual(len(self.state["gets"]), 3)
+
+    def test_an_answer_cut_short_after_the_retries_is_an_experiment_error_not_a_crash(self):
+        self.state["truncate_gets"] = 99
+        with self.assertRaises(exp.ExperimentError):
+            self.fast_api(retries=1).json("/repos/%s/actions/runs/77" % REPO)
 
     def test_a_dispatch_is_never_retried(self):
         self.state["dispatch_status"] = 502
