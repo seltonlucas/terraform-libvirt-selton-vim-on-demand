@@ -1,53 +1,57 @@
 # Cleaning up leftover VMs
 
-The `VM cleanup` workflow removes what one pipeline group left on the libvirt host: its VM, its storage pool and volumes, and the networks that only that VM used. It exists for the cases the pipeline cannot clean up itself, for example when the core handoff is on and `destroy_after` would remove the VM under the core's deployment, or when a run was cancelled after Terraform created the VM.
+The workflow `ODIM VM cleanup` removes what one pipeline group left on the libvirt host: its VM, its storage pool and volumes, and the networks that only that VM used. Use it when a run could not clean up after itself: a cancelled run, or a core handoff, which leaves the VM under the core's deployment (P1 refuses `destroy_after` with a core).
 
-It never runs by itself. Someone has to start it from the Actions tab (`workflow_dispatch`), and it needs the same repository secrets and the pinned host keys as the pipeline.
+It never runs by itself. Start it from the Actions tab. It uses the same secrets as the pipeline and the pinned host keys: without `ODIM_KNOWN_HOSTS` it refuses to run.
 
 ## Inputs
 
 | Input | Meaning |
 |---|---|
-| `group` | The pipeline group, for example `cp`. The pool is named `pool-<group>`. 1 to 32 characters of `a-z`, `0-9` and `-`. |
+| `group` | The pipeline group, for example `cp` (pool `pool-<group>`). 1 to 32 characters of `a-z`, `0-9` and `-`. |
 | `mode` | `list` shows every domain, network and pool on the host. `dry-run` (the default) shows what would be removed. `apply` removes it. |
-| `confirm` | Type the group name again. Only `apply` reads it, and `apply` fails when it differs. |
+| `confirm` | The group name again. Only `apply` reads it, and it fails when the value differs. |
 
-Start with `list`, then `dry-run`, read the plan, and only then `apply`. `list` and `dry-run` can be started from any branch and use a read-only libvirt connection. `apply` only starts from the default branch.
+## Procedure
+
+1. Run `list` and read the host.
+2. Run `dry-run` and read the plan.
+3. Run `apply` with `confirm` set to the group. It starts only from `main`.
+4. The run lists the host again and fails if a planned object is still there. A second `apply` finds nothing and succeeds.
+
+`list` and `dry-run` can start from any branch and use a read-only libvirt connection.
 
 ## What is removed
 
 The unit of removal is the closure of one storage pool:
 
-1. The domains with a disk in `<pool root>/<group>`. A running domain is stopped first, and its NVRAM file goes with it.
-2. The networks named `<node>-net` of those domains, when no other domain uses them. A guest attached by network name always blocks the removal; a guest on the network's bridge blocks it only when the network creates that bridge itself, not when it forwards onto an existing host bridge. Networks that are not dedicated to the VM (for example a shared `default`) are listed as kept and not touched.
-3. The volumes of the pool, then the pool itself, including its directory.
+1. The domains with a disk in `<pool root>/<group>`. A running domain is stopped first, and its NVRAM goes with it.
+2. The networks named `<node>-net` of those domains, when no other domain uses them. A guest attached by network name always blocks the removal. A guest on the network's bridge blocks it only when the network creates that bridge itself, not when it forwards onto an existing host bridge. Other networks, for example `default`, are listed as kept.
+3. The volumes of the pool, then the pool and its directory.
 
-Networks are removed before the volumes on purpose: if a later step fails, a rerun can still find everything that belongs to the group.
-
-Nothing else is removed. Other groups, other pools and unrelated networks are never part of the plan.
+Networks go before the volumes on purpose: if a later step fails, a rerun still finds everything that belongs to the group. Other groups, other pools and unrelated networks are never part of the plan.
 
 ## When it refuses
 
-The run stops before changing anything when:
+The run stops before it changes anything.
 
-- a domain name or a volume name of the pool is not a plain name (letters, digits, `.`, `_`, `-`), or is all digits or a UUID, which virsh would read as an id;
-- the pool is not a plain directory pool, does not point at `<pool root>/<group>`, or a volume path leaves that directory;
-- the pool is not active (start it with `virsh pool-start`, then run the cleanup again);
-- a domain of the group has a disk outside the pool, a block device, or a disk file that is not a volume of the pool;
-- a domain has a disk outside the pool next to a disk in it, or refers to paths inside the pool directory other than through its own disks (backing files, shared directories and similar). A disk given as pool and volume name counts as a disk in the pool when the volume exists there;
-- a node network is shared with a domain outside the group;
-- the host changed between the two readings made before the removal starts;
-- `apply` is requested while a run of the pipeline workflow is queued, pending, waiting or in progress, or when that cannot be determined. The check runs right before the removal.
-
-After a removal it lists the host again and fails if any planned object is still there. A second `apply` for the same group finds nothing to remove and succeeds.
+| Refusal | Fix |
+|---|---|
+| A domain or volume name is not a plain name (letters, digits, `.`, `_`, `-`), or it is all digits or a UUID. | Rename it by hand on the host. |
+| The pool is not a plain directory pool, does not point at `<pool root>/<group>`, or a volume path leaves that directory. | Correct the pool definition. |
+| The pool is not active. | `virsh pool-start <pool>`, then run again. |
+| A domain has a disk outside the pool, a block device, a file that is not a volume of the pool, or other paths inside the pool directory (backing files, shared directories). A disk given as pool and volume name counts as inside when the volume exists. | Inspect the domain, and remove it by hand if it is yours. |
+| A node network is shared with a domain outside the group. | Detach that domain first. |
+| The host changed between the two readings made before the removal. | Run again. |
+| `apply` while a run of the pipeline workflow is queued, pending, waiting or in progress, or when that cannot be determined. The check runs right before the removal. | Wait for the run to finish. |
 
 ## Evidence
 
-Each run uploads the host listing before and after, the plan and the removal output as the artifact `cleanup-<run id>`. The listing names every domain, network and pool on the host, so keep the repository private or restrict who can read run artifacts.
+Each run uploads the artifact `cleanup-<run id>`: the host listing before the removal (and after it, for `apply`), the plan and the removal output. The listing names every domain, network and pool on the host, so keep the repository private or restrict who can read artifacts.
 
 ## Limits
 
-- The group is the only selector. There is no age or prefix based sweep and no schedule.
-- The libvirt key used by the pipeline can manage every object on the host. This workflow limits what it does with that key; it does not reduce what the key could do. A host-side restriction needs a separate privileged change on the libvirt host.
-- Cleanups never overlap each other (`concurrency`), but a pipeline run started while a cleanup is in progress is not blocked. Do not start both at once. Only runs of the pipeline workflow in this repository are checked, not other tools that use the same host.
-- A removal that stops half way (for example a volume that cannot be deleted) can be rerun after the cause is fixed. If it left the pool inactive, start it first.
+- The group is the only selector: no age or prefix sweep, no schedule.
+- The libvirt key can manage every object on the host. This workflow limits what it does with the key, not what the key can do. Restricting the key takes a privileged change on the libvirt host.
+- Cleanups never overlap each other, but a pipeline run started during a cleanup is not blocked. Only runs of the pipeline workflow in this repository are checked, not other tools that use the host.
+- A removal that stopped half way can be rerun once the cause is fixed. If it left the pool inactive, start it first.
