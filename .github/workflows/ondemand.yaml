@@ -123,6 +123,20 @@ jobs:
           KNOWN_HOSTS: ${{ vars.ODIM_KNOWN_HOSTS }}
           CLUSTER_SSH_KEY: ${{ secrets.CLUSTER_SSH_KEY }}
 
+      - name: Check handoff credentials before provisioning
+        env:
+          CLUSTER_PASSWORD: ${{ secrets.CLUSTER_PASSWORD }}
+          ODIM_DISPATCH_TOKEN: ${{ secrets[env.ODIM_CORE_TOKEN_SECRET] }}
+        run: |
+          if [[ -z "${ODIM_SSH_IDENTITY:-}" && -z "$CLUSTER_PASSWORD" ]]; then
+            echo "Cluster authentication is required before provisioning"
+            exit 1
+          fi
+          if [[ -n "$ODIM_CORE" && -z "$ODIM_DISPATCH_TOKEN" ]]; then
+            echo "A dedicated $ODIM_CORE_TOKEN_SECRET secret is required for automatic dispatch to $ODIM_CORE"
+            exit 1
+          fi
+
       - name: Open libvirt tunnel
         if: vars.ODIM_LIBVIRT_TUNNEL == 'true'
         run: |
@@ -137,20 +151,6 @@ jobs:
       - name: Fetch images
         if: vars.ODIM_LIBVIRT_TUNNEL == 'true'
         run: python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" fetch-images --report metrics/image-fetch.json
-
-      - name: Check handoff credentials before provisioning
-        env:
-          CLUSTER_PASSWORD: ${{ secrets.CLUSTER_PASSWORD }}
-          ODIM_DISPATCH_TOKEN: ${{ secrets[env.ODIM_CORE_TOKEN_SECRET] }}
-        run: |
-          if [[ -z "${ODIM_SSH_IDENTITY:-}" && -z "$CLUSTER_PASSWORD" ]]; then
-            echo "Cluster authentication is required before provisioning"
-            exit 1
-          fi
-          if [[ -n "$ODIM_CORE" && -z "$ODIM_DISPATCH_TOKEN" ]]; then
-            echo "A dedicated $ODIM_CORE_TOKEN_SECRET secret is required for automatic dispatch to $ODIM_CORE"
-            exit 1
-          fi
 
       - name: Initialize Terraform
         run: terraform init -input=false -no-color

@@ -306,6 +306,13 @@ class CoreHandoffWiringTests(unittest.TestCase):
         disabled = self.text.split("name: Record the disabled handoff", 1)[1].split("      - name:", 1)[0]
         self.assertIn("env.ODIM_CORE == ''", disabled)
 
+    def test_the_credentials_are_checked_right_after_the_ssh_setup_so_a_missing_secret_fails_in_seconds(self):
+        names = [step["name"] for step in ondemand_steps()]
+        check = names.index("Check handoff credentials before provisioning")
+        self.assertEqual(check, names.index("Configure SSH") + 1)
+        for later in ("Open libvirt tunnel", "Fetch images", "Initialize Terraform"):
+            self.assertLess(check, names.index(later), later)
+
     def test_the_token_is_checked_before_anything_is_provisioned(self):
         check = self.text.split("name: Check handoff credentials before provisioning", 1)[1].split("      - name:", 1)[0]
         self.assertIn('-n "$ODIM_CORE"', check)
