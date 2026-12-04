@@ -53,31 +53,33 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   ondemand-test:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    
+
     steps:
-      # ============================================
-      # SETUP STEPS
-      # ============================================
       - name: Checkout
         uses: actions/checkout@v4
-      
+
       - name: Validate and normalize event
         run: python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" context p1
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
+          # The wrapper adds output of its own, which would corrupt the JSON saved as k8s.json.
           terraform_wrapper: false
-      
+
       - name: Install genisoimage
         run: |
           sudo apt-get update
           sudo apt-get install -y genisoimage sshpass
-      
+
       - name: Configure SSH
         run: |
           mkdir -p ~/.ssh/
@@ -120,10 +122,7 @@ jobs:
           QEMU_KEY: ${{ secrets.KEY }}
           KNOWN_HOSTS: ${{ vars.ODIM_KNOWN_HOSTS }}
           CLUSTER_SSH_KEY: ${{ secrets.CLUSTER_SSH_KEY }}
-      
-      # ============================================
-      # TERRAFORM WORKFLOW (Core da medição)
-      # ============================================
+
       - name: Open libvirt tunnel
         if: vars.ODIM_LIBVIRT_TUNNEL == 'true'
         run: |
@@ -154,29 +153,29 @@ jobs:
           fi
 
       - name: Terraform Init
-        run: terraform init
-      
+        run: terraform init -input=false -no-color
+
       - name: Terraform Plan
         id: plan
         run: python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" plan
-      
+
       - name: Terraform Apply
         id: apply
-        run: terraform apply -auto-approve tfplan
-      
+        run: terraform apply -input=false -no-color -auto-approve tfplan
+
       - name: Terraform Destroy on Apply Failure
         if: failure() && steps.apply.outcome == 'failure'
         run: python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" destroy
-      
+
       - name: Copy state
         if: vars.ODIM_COPY_STATE == 'true'
-        run: scp terraform.tfstate $QEMU_USER@qemu:/home/$QEMU_USER
+        run: scp terraform.tfstate "$QEMU_USER@qemu:/home/$QEMU_USER"
         env:
           QEMU_USER: ${{ secrets.USERNAME }}
-      
+
       - name: Get IP addresses from Terraform
         run: terraform output -json k8s > k8s.json
-      
+
       - name: Provision target node
         if: env.ODIM_PROVISION_GUEST == 'true'
         env:
@@ -186,9 +185,6 @@ jobs:
           provision --script provision/guest_provision.sh --terraform-output k8s.json
           --report metrics/guest-provisioning.json
 
-      # ============================================
-      # RESUMO FINAL
-      # ============================================
       - name: Wait for target Kubernetes readiness
         id: cluster-ready
         env:

@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -229,6 +230,39 @@ class WorkflowWiringTests(unittest.TestCase):
         text = path.read_text()
         for name, source in (("CLUSTER_HOST", "ODIM_CLUSTER_IP"), ("VIM_NAME", "ODIM_CLUSTER_NAME"), ("CLUSTER_NAME", "ODIM_CLUSTER_NAME")):
             self.assertIn(name + ": " + chr(36) + "{{ env." + source + " }}", text, "YAML env values must use Actions interpolation, not shell syntax")
+
+
+class WorkflowFormatTests(unittest.TestCase):
+    """The workflows read quietly: no banners, no stray whitespace, quoted runner files, no prompts."""
+
+    def workflow_files(self):
+        return sorted((ROOT / ".github/workflows").glob("*.yaml"))
+
+    def test_there_are_no_banner_comments_and_no_trailing_whitespace(self):
+        found = []
+        for path in self.workflow_files():
+            for number, line in enumerate(path.read_text().splitlines(), 1):
+                if re.match(r"\s*#\s*[=*#_-]{3,}", line) or line != line.rstrip():
+                    found.append("%s:%d" % (path.name, number))
+        self.assertEqual(found, [])
+
+    def test_the_runner_files_are_written_through_quoted_targets(self):
+        unquoted = []
+        for path in self.workflow_files():
+            for target in re.findall(r">>\s*(\S+)", path.read_text()):
+                if "GITHUB_" in target and not target.startswith('"'):
+                    unquoted.append("%s %s" % (path.name, target))
+        self.assertEqual(unquoted, [])
+
+    def test_the_p1_steps_run_under_bash_with_pipefail(self):
+        self.assertEqual(load_workflow("ondemand.yaml")["defaults"], {"run": {"shell": "bash"}})
+
+    def test_terraform_init_and_apply_never_prompt_and_never_colour_the_log(self):
+        calls = [line.strip() for step in ondemand_steps() for line in str(step.get("run", "")).splitlines() if re.search(r"\bterraform (init|apply)\b", line)]
+        self.assertEqual(len(calls), 2, calls)
+        for call in calls:
+            self.assertIn("-input=false", call)
+            self.assertIn("-no-color", call)
 
 
 class CoreHandoffWiringTests(unittest.TestCase):
