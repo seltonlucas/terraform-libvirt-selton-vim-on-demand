@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import random
 import stat
 import sys
 import time
@@ -235,10 +236,28 @@ def run_once(api, repo, ref, profile, public_key, **options):
     return make_row(profile, run_id, final["conclusion"], timings, fetch)
 
 
+def block_orders(profiles, repeat, seed=None):
+    """The order of the profiles inside each repeat: as given, or, when a seed is set, balanced and reproducible.
+
+    The seed picks a base order. Its rotations are dealt out over the repeats, so each profile goes first equally
+    often (in every run of len(profiles) repeats), and the repeats are then shuffled.
+    """
+    if seed is None:
+        return [list(profiles) for _ in range(repeat)]
+    chance = random.Random(seed)
+    base = list(profiles)
+    chance.shuffle(base)
+    rotations = [base[start:] + base[:start] for start in range(len(base))]
+    blocks = [list(rotations[index % len(rotations)]) for index in range(repeat)]
+    chance.shuffle(blocks)
+    return blocks
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Run the on-demand VIM workflow with image profiles and print a timing table")
     parser.add_argument("--profile", action="append", choices=sorted(odim_profiles.PROFILES), required=True)
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--shuffle-seed", type=int, help="shuffle the order of the profiles inside every repeat, reproducibly from this seed")
     parser.add_argument("--ref", default="main")
     parser.add_argument("--repo", default="seltonlucas/terraform-libvirt-selton-vim-on-demand")
     parser.add_argument("--token-file", default=str(Path.home() / ".config/odim/github-actions.env"))
@@ -255,8 +274,11 @@ def main(argv=None):
         public_key = read_public_key(args.pubkey_file)
         if args.results:
             check_results_file(args.results)
-        for _ in range(args.repeat):
-            for profile in args.profile:
+        blocks = block_orders(args.profile, args.repeat, args.shuffle_seed)
+        if args.shuffle_seed is not None:
+            print("order: " + " | ".join(" ".join(block) for block in blocks), flush=True)
+        for block in blocks:
+            for profile in block:
                 row = run_once(api, args.repo, args.ref, profile, public_key, destroy_after=not args.keep_vms)
                 rows.append(row)
                 if args.results:

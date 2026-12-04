@@ -382,6 +382,36 @@ class FinishedRunTests(unittest.TestCase):
         self.assertIn("run 77", err)
 
 
+class BlockOrderTests(unittest.TestCase):
+    PROFILES = ["prebuilt", "clean"]
+
+    def test_without_a_seed_every_repeat_keeps_the_order_given(self):
+        self.assertEqual(exp.block_orders(self.PROFILES, 3), [self.PROFILES] * 3)
+
+    def test_with_a_seed_every_repeat_holds_each_profile_once_and_the_same_seed_gives_the_same_orders(self):
+        blocks = exp.block_orders(self.PROFILES, 12, seed=7)
+        self.assertEqual(blocks, exp.block_orders(self.PROFILES, 12, seed=7))
+        self.assertEqual([sorted(block) for block in blocks], [sorted(self.PROFILES)] * 12)
+
+    def test_a_seed_changes_the_order_inside_some_repeats_and_another_seed_gives_other_orders(self):
+        blocks = exp.block_orders(self.PROFILES, 12, seed=7)
+        self.assertIn(["clean", "prebuilt"], blocks)
+        self.assertIn(self.PROFILES, blocks)
+        self.assertNotEqual(blocks, exp.block_orders(self.PROFILES, 12, seed=8))
+
+    def test_the_orders_are_balanced_so_each_profile_goes_first_equally_often(self):
+        for profiles, repeat in ((self.PROFILES, 12), (["a", "b", "c"], 9), (["a", "b", "c"], 12)):
+            for seed in (1, 2, 3):
+                with self.subTest(profiles=profiles, repeat=repeat, seed=seed):
+                    first = [block[0] for block in exp.block_orders(profiles, repeat, seed=seed)]
+                    self.assertEqual({name: first.count(name) for name in profiles}, {name: repeat // len(profiles) for name in profiles})
+
+    def test_the_input_list_is_not_changed(self):
+        profiles = list(self.PROFILES)
+        exp.block_orders(profiles, 12, seed=7)
+        self.assertEqual(profiles, self.PROFILES)
+
+
 class MainTests(unittest.TestCase):
     """Exit codes: 0 all runs succeeded, 1 a run did not succeed, 2 the series could not be run (setup or API trouble)."""
     def setUp(self):
@@ -441,6 +471,32 @@ class MainTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertEqual(len(err.strip().splitlines()), 1, err)
         self.assertEqual(state["posts"], [])
+
+    def dispatched_profiles(self, *extra):
+        calls = []
+
+        def run_once(api, repo, ref, profile, public_key, **options):
+            calls.append(profile)
+            return exp.make_row(profile, 100 + len(calls), "success", {"fetch": 1, "apply": 2, "provision": 3, "gate": 4, "destroy": 5, "job": 6}, {})
+
+        argv = ["--profile", "prebuilt", "--profile", "clean", "--repeat", "6", "--repo", REPO, "--results", str(self.results),
+                "--token-file", str(self.token), "--pubkey-file", str(self.key), *extra]
+        with mock.patch.object(exp, "run_once", side_effect=run_once), contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            code = exp.main(argv)
+        self.assertEqual(code, 0)
+        return calls, out.getvalue()
+
+    def test_the_series_keeps_the_order_given_unless_a_shuffle_seed_is_set(self):
+        calls, out = self.dispatched_profiles()
+        self.assertEqual(calls, ["prebuilt", "clean"] * 6)
+        self.assertNotIn("order:", out)
+
+    def test_a_shuffle_seed_orders_the_runs_by_block_and_prints_the_order_before_the_table(self):
+        calls, out = self.dispatched_profiles("--shuffle-seed", "7")
+        blocks = exp.block_orders(["prebuilt", "clean"], 6, seed=7)
+        self.assertEqual(calls, [profile for block in blocks for profile in block])
+        self.assertIn("order: " + " | ".join(" ".join(block) for block in blocks), out)
+        self.assertEqual(len(self.results.read_text().splitlines()), 12)
 
     def serve_run(self, **state):
         server_state = new_state()
