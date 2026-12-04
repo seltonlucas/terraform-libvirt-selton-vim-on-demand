@@ -44,7 +44,6 @@ Set them under Settings > Secrets and variables > Actions. Never paste a secret 
 | `CLUSTER_PASSWORD` | pipeline | Password of the cluster user, for images without key login. One of `CLUSTER_SSH_KEY` and `CLUSTER_PASSWORD` is required: the run fails before it provisions anything otherwise. |
 | `<CORE>_DISPATCH_TOKEN` | pipeline | With `core` only: a fine-grained token with Actions read and write on that core's repository. The name comes from `cores.json` (`token_secret`), for example `FREE5GC_DISPATCH_TOKEN`. |
 | `ODIM_KNOWN_HOSTS` | pipeline, cleanup | May be a variable instead; see below. |
-| `REPO_ACCESS_TOKEN` | Terraform Checks | Lets the docs job push the regenerated README to the pull request branch. |
 
 ## Variables
 

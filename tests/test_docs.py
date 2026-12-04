@@ -66,6 +66,16 @@ class DocumentationTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertTrue("`" + name + "`" in setup, name + " is read by a workflow but missing in docs/setup.md")
 
+    def test_the_setup_guide_documents_no_secret_or_variable_that_no_workflow_reads(self):
+        used = set()
+        for path in WORKFLOWS.glob("*.yaml"):
+            used |= {name for _, name in REFERENCE.findall(path.read_text(encoding="utf-8"))}
+        for heading in ("Secrets", "Variables"):
+            for cell in table_first_column(ROOT / "docs" / "setup.md", heading):
+                for name in re.findall(r"`([A-Za-z0-9_]+)`", cell):
+                    with self.subTest(name=name):
+                        self.assertIn(name, used, name + " is documented in docs/setup.md but no workflow reads it")
+
     def test_every_input_is_documented_next_to_its_workflow(self):
         for workflow, doc in (("ondemand.yaml", "pipeline.md"), ("cleanup.yaml", "cleanup.md")):
             text = (ROOT / "docs" / doc).read_text(encoding="utf-8")
