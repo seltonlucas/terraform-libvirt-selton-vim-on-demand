@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import http.server
+import re
 import shutil
 import tempfile
 import unittest
@@ -498,6 +499,16 @@ class MainTests(unittest.TestCase):
         self.assertIn("order: " + " | ".join(" ".join(block) for block in blocks), out)
         self.assertEqual(len(self.results.read_text().splitlines()), 12)
 
+    def test_every_row_written_names_its_series_and_block_after_the_thesis_columns(self):
+        calls, _ = self.dispatched_profiles("--shuffle-seed", "7")
+        rows = [json.loads(line) for line in self.results.read_text().splitlines()]
+        stamps = {row["series"] for row in rows}
+        self.assertEqual(len(stamps), 1)
+        self.assertTrue(re.fullmatch(r"\d{8}T\d{6}Z", stamps.pop()) is not None, "a UTC stamp")
+        self.assertEqual([row["block"] for row in rows], [number for number in range(1, 7) for _ in range(2)])
+        self.assertEqual([row["profile"] for row in rows], calls)
+        self.assertEqual(list(rows[0])[:len(COLUMNS)], COLUMNS)
+
     def serve_run(self, **state):
         server_state = new_state()
         server_state.update(polls_to_finish=1, **state)
@@ -510,7 +521,7 @@ class MainTests(unittest.TestCase):
             code, out, err = self.main(api_base=base)
         self.assertEqual(code, 0, err)
         row = json.loads(self.results.read_text())
-        self.assertEqual(list(row), COLUMNS)
+        self.assertEqual(list(row), COLUMNS + ["series", "block"])
         self.assertEqual((row["run_id"], row["conclusion"], row["total_s"]), (77, "success", None))
         self.assertIn("run 77", err)
         self.assertIn("77", out)

@@ -274,12 +274,13 @@ def main(argv=None):
         public_key = read_public_key(args.pubkey_file)
         if args.results:
             check_results_file(args.results)
+        series = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         blocks = block_orders(args.profile, args.repeat, args.shuffle_seed)
         if args.shuffle_seed is not None:
             print("order: " + " | ".join(" ".join(block) for block in blocks), flush=True)
-        for block in blocks:
+        for number, block in enumerate(blocks, 1):
             for profile in block:
-                row = run_once(api, args.repo, args.ref, profile, public_key, destroy_after=not args.keep_vms)
+                row = dict(run_once(api, args.repo, args.ref, profile, public_key, destroy_after=not args.keep_vms), series=series, block=number)
                 rows.append(row)
                 if args.results:
                     with open(args.results, "a", encoding="utf-8") as stream:
