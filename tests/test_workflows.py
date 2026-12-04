@@ -314,10 +314,34 @@ class TerraformWorkflowTests(unittest.TestCase):
         cls.jobs = cls.document["jobs"]
         cls.steps = [step for job in cls.jobs.values() for step in job["steps"]]
 
-    def test_the_token_can_only_read_except_in_the_job_that_pushes_the_generated_docs(self):
+    def test_the_token_only_reads_and_no_job_pushes_to_the_branch(self):
         self.assertEqual(self.document["permissions"], {"contents": "read"})
-        self.assertEqual([job_id for job_id, job in self.jobs.items() if "permissions" in job], ["terraform-docs"])
-        self.assertEqual(self.jobs["terraform-docs"]["permissions"], {"contents": "write"})
+        self.assertEqual([job_id for job_id, job in self.jobs.items() if "permissions" in job], [])
+        text = (ROOT / ".github/workflows/terraform.yaml").read_text()
+        for gone in ("git-push", "REPO_ACCESS_TOKEN"):
+            self.assertNotIn(gone, text)
+
+    def test_the_docs_job_only_checks_that_the_generated_block_is_current(self):
+        docs = next(step for step in self.jobs["terraform-docs"]["steps"] if str(step.get("uses", "")).startswith("terraform-docs/gh-actions@"))
+        self.assertEqual(docs["with"].get("fail-on-diff"), "true")
+        self.assertEqual(docs["with"].get("output-method"), "inject")
+
+    def test_no_check_pipes_a_script_from_a_branch_into_a_shell(self):
+        for step in self.steps:
+            with self.subTest(step=step.get("name")):
+                self.assertNotRegex(str(step.get("run", "")), r"\|\s*(ba)?sh\b")
+
+    def test_tfsec_is_pinned_by_version_and_checksum_and_checked_before_it_runs(self):
+        step = next(s for s in self.steps if s.get("name") == "Set up tfsec")
+        self.assertRegex(step["env"]["TFSEC_VERSION"], r"^\d+\.\d+\.\d+$")
+        self.assertRegex(step["env"]["TFSEC_SHA256"], r"^[0-9a-f]{64}$")
+        self.assertLess(step["run"].index("sha256sum --check"), step["run"].index("chmod +x"))
+
+    def test_tflint_comes_from_its_setup_action_pinned_to_a_tag_and_a_version(self):
+        steps = [s for s in self.steps if str(s.get("uses", "")).startswith("terraform-linters/setup-tflint@")]
+        self.assertEqual(len(steps), 1)
+        self.assertRegex(steps[0]["uses"], r"@v\d+\.\d+\.\d+$")
+        self.assertRegex(steps[0]["with"]["tflint_version"], r"^v\d+\.\d+\.\d+$")
 
     def test_every_job_has_a_timeout(self):
         for job_id, job in self.jobs.items():
@@ -346,9 +370,9 @@ class TerraformWorkflowTests(unittest.TestCase):
     def test_the_steps_are_named_for_what_they_do_and_still_run_the_same_commands(self):
         names = [step.get("name") for step in self.steps]
         self.assertNotIn(None, names, "every step has a name")
-        for new in ("Check out the repository", "Check formatting", "Validate the configuration", "Scan with tfsec", "Update the generated docs"):
+        for new in ("Check out the repository", "Check formatting", "Validate the configuration", "Scan with tfsec", "Check the generated docs"):
             self.assertIn(new, names)
-        for old in ("Checkout code", "Run terraform fmt check", "Run terraform validate", "Running tfsec", "Render terraform docs and push changes back to PR"):
+        for old in ("Checkout code", "Run terraform fmt check", "Run terraform validate", "Running tfsec", "Render terraform docs and push changes back to PR", "Update the generated docs", "Install tflint"):
             self.assertNotIn(old, names)
         commands = [step["run"].strip() for step in self.steps if "run" in step]
         for command in ("tflint", "terraform fmt -check", "terraform init", "terraform validate", "tfsec ."):

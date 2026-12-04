@@ -77,7 +77,7 @@ flowchart LR
 ## Requirements
 
 | Name | Version |
-| ---- | ------- |
+|------|---------|
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.9.0 |
 | <a name="requirement_libvirt"></a> [libvirt](#requirement\_libvirt) | 0.8.3 |
 
@@ -88,7 +88,7 @@ No providers.
 ## Modules
 
 | Name | Source | Version |
-| ---- | ------ | ------- |
+|------|--------|---------|
 | <a name="module_kubernetes"></a> [kubernetes](#module\_kubernetes) | git::https://github.com/seltonlucas/terraform-libvirt-selton-kubernetes.git | 0.0.3 |
 
 ## Resources
@@ -98,13 +98,13 @@ No resources.
 ## Inputs
 
 | Name | Description | Type | Default | Required |
-| ---- | ----------- | ---- | ------- | :------: |
+|------|-------------|------|---------|:--------:|
 | <a name="input_config"></a> [config](#input\_config) | map with configurations | `map(any)` | <pre>{<br/>  "cp": {<br/>    "img": "https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img",<br/>    "libvirt_disk_path": "/var/lib/libvirt/pool/cp",<br/>    "memory": "6144",<br/>    "nodes": [<br/>      "cp01"<br/>    ],<br/>    "pool": "cp",<br/>    "vcpus": 2<br/>  },<br/>  "edge": {<br/>    "img": "https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img",<br/>    "libvirt_disk_path": "/var/lib/libvirt/pool/kubernetes",<br/>    "memory": "4096",<br/>    "nodes": [<br/>      "edge01",<br/>      "edge02"<br/>    ],<br/>    "pool": "kubernetes",<br/>    "vcpus": 2<br/>  }<br/>}</pre> | no |
 | <a name="input_libvirt_uri"></a> [libvirt\_uri](#input\_libvirt\_uri) | libvirt connection URI; override to reach libvirt through a forwarded socket | `string` | `"qemu+ssh://selton@qemu/system?known_hosts_verify=ignore&sshauth=privkey"` | no |
 
 ## Outputs
 
 | Name | Description |
-| ---- | ----------- |
+|------|-------------|
 | <a name="output_k8s"></a> [k8s](#output\_k8s) | n/a |
 <!-- END_TF_DOCS -->
