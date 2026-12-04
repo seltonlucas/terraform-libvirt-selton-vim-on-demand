@@ -1,4 +1,5 @@
 import contextlib
+import http.client
 import io
 import json
 import os
@@ -66,7 +67,7 @@ def fake_github(testcase, state):
             if path == base + "/artifacts/9/zip":
                 if state.get("zip_status"):
                     return self._send(state["zip_status"])
-                return self._send(302, b"", [("Location", "http://127.0.0.1:%d/blob/1" % self.server.server_address[1])])
+                return self._send(302, b"", [("Location", state.get("zip_location") or "http://127.0.0.1:%d/blob/1" % self.server.server_address[1])])
             if path == "/blob/1":
                 state["blob_auth"] = self.headers.get("Authorization")
                 buffer = io.BytesIO()
@@ -138,6 +139,22 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(fetch["images"][0]["name"], "odim-packer-focal-20261130.qcow2")
         self.assertIsNone(self.state.get("blob_auth"))
         self.assertTrue(any(auth == "Bearer " + TOKEN for path, auth in self.state["gets"] if path.endswith("/zip")))
+
+    def test_the_artifact_download_follows_only_https_locations_and_never_connects_elsewhere(self):
+        real_connect = http.client.HTTPConnection.connect
+
+        def connect(connection):
+            if connection.host != "127.0.0.1":
+                raise AssertionError("connected to " + connection.host)
+            return real_connect(connection)
+
+        for location in ("file:///etc/hostname", "ftp://127.0.0.1/blob", "http://203.0.113.9/blob"):
+            with self.subTest(location=location):
+                self.state["zip_location"] = location
+                with mock.patch.object(http.client.HTTPConnection, "connect", connect):
+                    with self.assertRaises(exp.ExperimentError) as caught:
+                        exp.artifact_json(self.fast_api(), REPO, 77, "image-fetch.json")
+                self.assertIn("refusing", str(caught.exception))
 
     def test_a_missing_artifact_file_is_none_not_an_error(self):
         self.assertIsNone(exp.artifact_json(self.api, REPO, 77, "nothing-here.json"))

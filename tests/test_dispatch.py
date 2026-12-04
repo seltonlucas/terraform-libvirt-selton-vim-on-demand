@@ -1,6 +1,7 @@
 import base64
 from datetime import datetime, timezone
 import unittest
+from unittest import mock
 try:
     from scripts import odim_dispatch as dispatch
 except ImportError:
@@ -110,6 +111,21 @@ class HTTPDispatchTests(unittest.TestCase):
             dispatch.post_dispatch(dispatch.build_payload(context_fixture(), report_fixture()), "SYNTHETIC_TEST_TOKEN", TARGET, sender=sender)
         self.assertEqual(calls, ["POST"])
         self.assertNotIn("SYNTHETIC_TEST_TOKEN", str(caught.exception))
+
+    def test_without_a_sender_the_shared_no_redirect_opener_is_used(self):
+        from scripts import odim_http
+        import urllib.error
+        calls = []
+
+        class Opener:
+            def open(self, request, timeout):
+                calls.append((request.full_url, timeout))
+                raise urllib.error.URLError("synthetic")
+
+        with mock.patch.object(odim_http, "build_opener", return_value=Opener()):
+            with self.assertRaises(dispatch.DispatchUncertain):
+                dispatch.post_dispatch(dispatch.build_payload(context_fixture(), report_fixture()), "TEST", TARGET)
+        self.assertEqual(calls, [("https://api.github.com/repos/seltonlucas/free5gc-osm/actions/workflows/deploy.yaml/dispatches", 20)])
 
     def test_ambiguous_network_failure_is_not_retried(self):
         import urllib.error

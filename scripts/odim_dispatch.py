@@ -1,7 +1,7 @@
 # A ready cluster is a precondition for a handoff, not proof of a deployed NS.
 from datetime import datetime, timezone
 import json
-from . import odim_cores
+from . import odim_cores, odim_http
 from .odim_context import config_value, identifier, literal_address
 import time
 import urllib.error
@@ -79,18 +79,13 @@ class DispatchRejected(RuntimeError):
     pass
 
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
 def post_dispatch(payload, token, target, sender=None, sleep=time.sleep):
     if not isinstance(token, str) or not token:
         raise ValueError("ODIM_DISPATCH_TOKEN is required")
     if not isinstance(target, dict) or not odim_cores.valid_repository(target.get("repository")) or not odim_cores.valid_workflow(target.get("workflow")):
         raise ValueError("invalid dispatch target")
     repository = target["repository"]
-    sender = sender or urllib.request.build_opener(NoRedirect()).open
+    sender = sender or odim_http.build_opener().open
     base = "https://api.github.com/repos/" + repository
     headers = {
         "User-Agent": "ODIM-readiness-handoff",

@@ -18,3 +18,38 @@ def serve_http(testcase, handler):
     testcase.addCleanup(server.server_close)
     testcase.addCleanup(server.shutdown)
     return server
+
+
+def base_url(server):
+    return "http://127.0.0.1:%d" % server.server_address[1]
+
+
+def serve_script(testcase, script):
+    """Serve fixed answers and record every request.
+
+    ``script`` maps a path (without query) to (status, headers, body); other paths answer 404.
+    It is looked up per request, so it may be completed after the server has started.
+    ``server.seen`` lists (method, path, headers) of everything that arrived, ``server.bodies`` the request bodies.
+    """
+    seen, bodies = [], []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def respond(self):
+            bodies.append(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+            seen.append((self.command, self.path, dict(self.headers)))
+            status, headers, body = script.get(self.path.split("?")[0], (404, {}, b""))
+            self.send_response(status)
+            for key, value in headers.items():
+                self.send_header(key, value)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        do_GET = do_POST = respond
+
+        def log_message(self, *args):
+            pass
+
+    server = serve_http(testcase, Handler)
+    server.seen, server.bodies = seen, bodies
+    return server

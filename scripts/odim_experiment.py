@@ -10,10 +10,9 @@ import stat
 import sys
 import time
 import urllib.error
-import urllib.request
 import zipfile
 
-from . import odim_profiles
+from . import odim_http, odim_profiles
 
 WORKFLOW = "ondemand.yaml"
 # This machine's clock and GitHub's may disagree (a WSL clock jumps after the host sleeps); a run counts as ours when it was created at most this long before we dispatched.
@@ -64,18 +63,13 @@ class _Transient(Exception):
     pass
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
 class Api:
     def __init__(self, base, token, retries=4, delay=5.0):
         if base != "https://api.github.com" and not (base.startswith("http://127.0.0.1:") and base[len("http://127.0.0.1:"):].isdigit()):
             raise ExperimentError("API base must be https://api.github.com (or a loopback test server)")
         self.base = base
         self._token = token
-        self._opener = urllib.request.build_opener(_NoRedirect)
+        self._opener = odim_http.build_opener()
         self._retries = retries
         self._delay = delay
 
@@ -97,16 +91,13 @@ class Api:
         if auth and url.startswith(self.base + "/"):
             headers["Authorization"] = "Bearer " + self._token
         data = json.dumps(body).encode() if body is not None else None
-        request = urllib.request.Request(url, data=data, method=method, headers=headers)
         try:
-            with self._opener.open(request, timeout=60) as response:
-                return response.status, response.read(), dict(response.headers)
-        except urllib.error.HTTPError as error:
-            error.close()
-            if error.code in (301, 302, 303, 307, 308):
-                return error.code, b"", dict(error.headers)
-            message = "GitHub API answered %d for %s %s" % (error.code, method, url.split("?")[0].replace(self.base, ""))
-            if error.code == 429 or error.code >= 500:
+            return odim_http.request(method, url, headers=headers, body=data, timeout=60, opener=self._opener)
+        except odim_http.UnsafeUrl as error:
+            raise ExperimentError(str(error)) from None
+        except odim_http.HttpError as error:
+            message = "GitHub API answered %d for %s %s" % (error.status, method, url.split("?")[0].replace(self.base, ""))
+            if error.status == 429 or error.status >= 500:
                 raise _Transient(message) from None
             raise ExperimentError(message) from None
         except (urllib.error.URLError, OSError) as error:
@@ -180,7 +171,8 @@ def artifact_json(api, repo, run_id, filename):
     if not chosen:
         return None
     status, body, headers = api.request("GET", chosen[0]["archive_download_url"])
-    if status in (301, 302, 303, 307, 308):
+    if status in odim_http.REDIRECT_CODES:
+        # The Location is whatever the API says: odim_http refuses anything but https (or loopback) before it connects.
         status, body, headers = api.request("GET", headers.get("Location", ""), auth=False)
     if status != 200:
         return None
