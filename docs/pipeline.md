@@ -101,6 +101,14 @@ python3 -m scripts.odim_experiment --profile clean --profile prebuilt --repeat 3
 
 The runner dispatches each profile, waits for the run and prints a timing table in seconds: fetch, apply, provision, gate, destroy, total (ready = fetch + apply + provision + gate). With `--shuffle-seed N` the profiles run in a balanced random order inside each repeat (each goes first equally often) and the order is printed first. It reads the token from a private file with one `GITHUB_ACTIONS_TOKEN=` entry (fine-grained, Actions read and write on this repository only) and runs the series one run at a time, stopping at the first failure so that nothing else starts on a host that may need cleanup. Run `ODIM VM cleanup` in `list` mode before and after a series.
 
+Each row also carries the `series` (the start of the invocation) and the `block` (the repeat number). To compare two profiles from a results file:
+
+```bash
+python3 -m scripts.odim_report results.jsonl --table table.tex --figure figure.svg
+```
+
+The report uses the successful runs that carry every timing. It prints, per phase, the mean and the 95 % confidence interval (Student's t) of each profile and the difference paired by block (`--compare FIRST SECOND`, default `prebuilt clean`). `--table` writes a `booktabs` tabular without caption (`--decimal-comma` writes `1{,}5`); `--figure` writes an SVG with the mean seconds of each phase and one dot per run. Include the SVG with the `svg` package or convert it, for example with `rsvg-convert -f pdf -o figure.pdf figure.svg`.
+
 ## Handoff
 
 With `core` set, P1 dispatches the core's workflow once the gate has passed. The evidence it sends must belong to the same experiment, run and attempt, hold three valid observations and be recent. The target is validated before the POST, and the run id in the response is read back to confirm branch, event and experiment. A POST is never retried.
