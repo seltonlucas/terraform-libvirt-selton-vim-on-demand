@@ -4,17 +4,17 @@ import os
 from pathlib import Path
 import http.server
 import tempfile
-import threading
 import unittest
 import zipfile
 
 from scripts import odim_experiment as exp
+from tests import support
 
 REPO = "owner/pipeline"
 TOKEN = "SYNTHETIC_TOKEN_VALUE"
 
 
-def fake_github(state):
+def fake_github(testcase, state):
     class Handler(http.server.BaseHTTPRequestHandler):
         def _send(self, code, body=b"", headers=()):
             self.send_response(code)
@@ -69,9 +69,7 @@ def fake_github(state):
         def log_message(self, *args):
             pass
 
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server
+    return support.serve_http(testcase, Handler)
 
 
 def base_url(handler):
@@ -93,8 +91,7 @@ def new_state():
 class ExperimentTests(unittest.TestCase):
     def setUp(self):
         self.state = new_state()
-        self.server = fake_github(self.state)
-        self.addCleanup(self.server.shutdown)
+        self.server = fake_github(self, self.state)
         self.api = exp.Api("http://127.0.0.1:%d" % self.server.server_address[1], TOKEN)
 
     def test_dispatch_posts_the_inputs_to_the_workflow_with_the_token(self):
@@ -187,8 +184,7 @@ class ExperimentTests(unittest.TestCase):
 
     def test_the_token_is_only_sent_to_the_configured_api_origin(self):
         other_state = new_state()
-        other = fake_github(other_state)
-        self.addCleanup(other.shutdown)
+        other = fake_github(self, other_state)
         self.api.request("GET", "http://127.0.0.1:%d/repos/%s/actions/runs" % (other.server_address[1], REPO))
         self.assertEqual(other_state["gets"][0][1], None)
         self.api.request("GET", "/repos/%s/actions/runs" % REPO)

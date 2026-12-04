@@ -76,6 +76,7 @@ class Api:
             with self._opener.open(request, timeout=60) as response:
                 return response.status, response.read(), dict(response.headers)
         except urllib.error.HTTPError as error:
+            error.close()
             if error.code in (301, 302, 303, 307, 308):
                 return error.code, b"", dict(error.headers)
             message = "GitHub API answered %d for %s %s" % (error.code, method, url.split("?")[0].replace(self.base, ""))

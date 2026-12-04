@@ -64,11 +64,18 @@ def apply_image_map(variables, mapping):
     return {"mode": "json", "value": walk(variables["value"])}
 
 
+def _release(error):
+    # An HTTPError keeps the response open until it is closed.
+    if isinstance(error, urllib.error.HTTPError):
+        error.close()
+
+
 def _get(url, limit):
     try:
         with urllib.request.urlopen(url, timeout=60) as response:
             return response.read(limit + 1)
     except (urllib.error.URLError, http.client.HTTPException, OSError) as error:
+        _release(error)
         raise FetchError("could not read " + url.rsplit("/", 1)[-1]) from error
 
 
@@ -101,6 +108,7 @@ def fetch_image(url, directory):
         if digest.hexdigest() != expected_line[0]:
             raise FetchError("checksum mismatch for " + name)
     except (urllib.error.URLError, http.client.HTTPException, OSError) as error:
+        _release(error)
         target.unlink(missing_ok=True)
         raise FetchError("download of " + name + " failed") from error
     except FetchError:

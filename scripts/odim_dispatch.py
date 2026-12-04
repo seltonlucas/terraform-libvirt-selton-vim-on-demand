@@ -110,6 +110,7 @@ def post_dispatch(payload, token, target, sender=None, sleep=time.sleep):
         if type(run_id) is not int or run_id < 1:
             raise DispatchUncertain("dispatch response has no valid run ID")
     except urllib.error.HTTPError as error:
+        error.close()
         if 400 <= error.code < 500 and error.code != 408:
             raise DispatchRejected("dispatch rejected: http_" + str(error.code)) from None
         raise DispatchUncertain("dispatch outcome unknown; reconcile before retry") from None
