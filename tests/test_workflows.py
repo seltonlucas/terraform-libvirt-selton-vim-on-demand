@@ -285,12 +285,15 @@ class WorkflowFormatTests(unittest.TestCase):
 
     def test_step_names_are_sentence_case_except_the_ones_the_experiment_runner_looks_up(self):
         proper_nouns = {"Terraform", "SSH", "Kubernetes"}
-        for name in (step["name"] for step in ondemand_steps()):
-            if name in odim_experiment.STEPS:
-                continue
-            first, *rest = name.split()
-            self.assertTrue(first[0].isupper(), name)
-            self.assertEqual([word for word in rest if word[0].isupper() and word not in proper_nouns], [], name)
+        for workflow in ("ondemand.yaml", "terraform.yaml", "guard-tests.yaml"):
+            for job in load_workflow(workflow)["jobs"].values():
+                for step in job["steps"]:
+                    name = step.get("name", "<unnamed step using %s>" % step.get("uses"))
+                    if name in odim_experiment.STEPS:
+                        continue
+                    first, *rest = name.split()
+                    self.assertTrue(first[0].isupper(), workflow + ": " + name)
+                    self.assertEqual([word for word in rest if word[0].isupper() and word not in proper_nouns], [], workflow + ": " + name)
 
     def test_terraform_init_and_apply_never_prompt_and_never_colour_the_log(self):
         calls = [line.strip() for step in ondemand_steps() for line in str(step.get("run", "")).splitlines() if re.search(r"\bterraform (init|apply)\b", line)]
@@ -298,6 +301,54 @@ class WorkflowFormatTests(unittest.TestCase):
         for call in calls:
             self.assertIn("-input=false", call)
             self.assertIn("-no-color", call)
+
+
+class TerraformWorkflowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.document = load_workflow("terraform.yaml")
+        cls.jobs = cls.document["jobs"]
+        cls.steps = [step for job in cls.jobs.values() for step in job["steps"]]
+
+    def test_the_token_can_only_read_except_in_the_job_that_pushes_the_generated_docs(self):
+        self.assertEqual(self.document["permissions"], {"contents": "read"})
+        self.assertEqual([job_id for job_id, job in self.jobs.items() if "permissions" in job], ["terraform-docs"])
+        self.assertEqual(self.jobs["terraform-docs"]["permissions"], {"contents": "write"})
+
+    def test_every_job_has_a_timeout(self):
+        for job_id, job in self.jobs.items():
+            with self.subTest(job=job_id):
+                self.assertIn(job.get("timeout-minutes"), range(1, 31))
+
+    def test_terraform_is_set_up_with_the_same_major_version_everywhere(self):
+        setups = [step["uses"] for step in self.steps if str(step.get("uses", "")).startswith("hashicorp/setup-terraform@")]
+        self.assertEqual(setups, ["hashicorp/setup-terraform@v3"] * 3)
+
+    def test_the_modules_load_over_https_so_the_checks_need_no_ssh_agent(self):
+        main = (ROOT / "main.tf").read_text()
+        self.assertIn("git::https://", main)
+        self.assertNotIn("ssh://", main)
+        text = (ROOT / ".github/workflows/terraform.yaml").read_text()
+        for gone in ("ssh-agent", "SSH_KEY_GITHUB_ACTIONS"):
+            self.assertNotIn(gone, text)
+
+    def test_the_docs_action_is_pinned_to_a_release_tag_and_no_action_follows_a_branch(self):
+        uses = [step["uses"] for step in self.steps if "uses" in step]
+        docs = [value for value in uses if value.startswith("terraform-docs/gh-actions@")]
+        self.assertEqual(len(docs), 1)
+        self.assertRegex(docs[0], r"@v[0-9]+\.[0-9]+\.[0-9]+$")
+        self.assertEqual([value for value in uses if re.search(r"@(main|master)$", value)], [])
+
+    def test_the_steps_are_named_for_what_they_do_and_still_run_the_same_commands(self):
+        names = [step.get("name") for step in self.steps]
+        self.assertNotIn(None, names, "every step has a name")
+        for new in ("Check out the repository", "Check formatting", "Validate the configuration", "Scan with tfsec", "Update the generated docs"):
+            self.assertIn(new, names)
+        for old in ("Checkout code", "Run terraform fmt check", "Run terraform validate", "Running tfsec", "Render terraform docs and push changes back to PR"):
+            self.assertNotIn(old, names)
+        commands = [step["run"].strip() for step in self.steps if "run" in step]
+        for command in ("tflint", "terraform fmt -check", "terraform init", "terraform validate", "tfsec ."):
+            self.assertIn(command, commands)
 
 
 class CoreHandoffWiringTests(unittest.TestCase):
