@@ -1,7 +1,10 @@
 import contextlib
+import http.client
 import io
-import json
 import unittest
+from unittest import mock
+
+from tests import support
 
 try:
     from scripts import odim_reaper as reaper
@@ -289,6 +292,51 @@ class BusyTests(unittest.TestCase):
     def test_unsafe_repository_names_are_refused(self):
         with self.assertRaises(ValueError):
             reaper.pipeline_busy("o/r/../x", "T", "99", lambda u, t: {})
+
+
+@unittest.skipIf(reaper is None, "reaper missing")
+class HttpJsonTests(unittest.TestCase):
+    """The reaper sends a bearer token to the GitHub API; that token must never travel anywhere else."""
+    RUNS = b'{"workflow_runs": [{"id": 4}]}'
+
+    def test_a_redirect_is_not_followed_so_the_token_never_reaches_the_other_origin(self):
+        target = support.serve_script(self, {"/stolen": (200, {}, self.RUNS)})
+        front = support.serve_script(self, {"/runs": (302, {"Location": support.base_url(target) + "/stolen"}, b"")})
+        with self.assertRaises(Exception) as caught:
+            reaper.http_json(support.base_url(front) + "/runs", "SYNTHETIC_TOKEN")
+        self.assertNotIn("SYNTHETIC_TOKEN", str(caught.exception))
+        self.assertEqual(len(front.seen), 1)
+        self.assertEqual(target.seen, [])
+
+    def test_a_redirect_makes_the_host_count_as_busy_not_idle(self):
+        front = support.serve_script(self, {"/runs": (302, {"Location": "https://example.invalid/runs"}, b"")})
+        with self.assertRaises(RuntimeError):
+            reaper.pipeline_busy("o/r", "SYNTHETIC_TOKEN", "1", lambda url, token: reaper.http_json(support.base_url(front) + "/runs", token))
+
+    def test_the_answer_is_json_and_the_request_carries_the_token_and_a_user_agent(self):
+        server = support.serve_script(self, {"/runs": (200, {"Content-Type": "application/json"}, self.RUNS)})
+        self.assertEqual(reaper.http_json(support.base_url(server) + "/runs", "SYNTHETIC_TOKEN"), {"workflow_runs": [{"id": 4}]})
+        method, path, headers = server.seen[0]
+        self.assertEqual(headers["Authorization"], "Bearer SYNTHETIC_TOKEN")
+        self.assertEqual(headers["User-Agent"], "odim-reaper")
+
+    def test_an_error_status_is_an_error_that_does_not_repeat_the_token(self):
+        server = support.serve_script(self, {"/runs": (403, {"X-Echo": "SYNTHETIC_TOKEN"}, b"{}")})
+        with self.assertRaises(Exception) as caught:
+            reaper.http_json(support.base_url(server) + "/runs", "SYNTHETIC_TOKEN")
+        self.assertNotIn("SYNTHETIC_TOKEN", str(caught.exception) + repr(caught.exception))
+
+    def test_a_plain_http_url_to_another_host_is_refused_without_connecting(self):
+        attempts = []
+
+        def connect(connection):
+            attempts.append(connection.host)
+            raise OSError("blocked in the test")
+
+        with mock.patch.object(http.client.HTTPConnection, "connect", connect):
+            with self.assertRaises(Exception):
+                reaper.http_json("http://203.0.113.9/runs", "SYNTHETIC_TOKEN")
+        self.assertEqual(attempts, [])
 
 
 @unittest.skipIf(reaper is None, "reaper missing")

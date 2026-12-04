@@ -6,13 +6,13 @@ per-node networks (``<node>-net``) of those domains. Anything that does not fit
 that picture stops the run before a single object is touched.
 """
 import argparse
-import json
 import os
 import re
 import subprocess
 import sys
-import urllib.request
 import xml.etree.ElementTree as ET
+
+from . import odim_http
 
 POOL_ROOT = "/var/lib/libvirt/pool"
 GROUP = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
@@ -218,9 +218,8 @@ def pipeline_busy(repo, token, own_run_id, fetch=None):
 
 
 def http_json(url, token):
-    request = urllib.request.Request(url, headers={"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json", "User-Agent": "odim-reaper"})
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return json.load(response)
+    headers = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json", "User-Agent": "odim-reaper"}
+    return odim_http.get_json(url, headers)
 
 
 def parser():

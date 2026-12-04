@@ -13,6 +13,8 @@ import urllib.request
 IMAGE_URL = re.compile(r"http://127\.0\.0\.1:[0-9]{2,5}/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.qcow2")
 MAX_BYTES = 20 << 30
 CHUNK = 1 << 20
+# Seconds one request to the image server may take.
+HTTP_TIMEOUT_S = 60
 
 
 class FetchError(Exception):
@@ -64,11 +66,18 @@ def apply_image_map(variables, mapping):
     return {"mode": "json", "value": walk(variables["value"])}
 
 
+def _release(error):
+    # An HTTPError keeps the response open until it is closed.
+    if isinstance(error, urllib.error.HTTPError):
+        error.close()
+
+
 def _get(url, limit):
     try:
-        with urllib.request.urlopen(url, timeout=60) as response:
+        with urllib.request.urlopen(url, timeout=HTTP_TIMEOUT_S) as response:
             return response.read(limit + 1)
     except (urllib.error.URLError, http.client.HTTPException, OSError) as error:
+        _release(error)
         raise FetchError("could not read " + url.rsplit("/", 1)[-1]) from error
 
 
@@ -87,7 +96,7 @@ def fetch_image(url, directory):
     started = time.monotonic()
     try:
         descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(descriptor, "wb") as out, urllib.request.urlopen(url, timeout=60) as response:
+        with os.fdopen(descriptor, "wb") as out, urllib.request.urlopen(url, timeout=HTTP_TIMEOUT_S) as response:
             while True:
                 chunk = response.read(CHUNK)
                 if not chunk:
@@ -101,6 +110,7 @@ def fetch_image(url, directory):
         if digest.hexdigest() != expected_line[0]:
             raise FetchError("checksum mismatch for " + name)
     except (urllib.error.URLError, http.client.HTTPException, OSError) as error:
+        _release(error)
         target.unlink(missing_ok=True)
         raise FetchError("download of " + name + " failed") from error
     except FetchError:

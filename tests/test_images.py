@@ -6,17 +6,17 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import threading
 import unittest
 
 from scripts import odim_images
+from tests import support
 
 ROOT = Path(__file__).resolve().parents[1]
 PAYLOAD = os.urandom(300000)
 DIGEST = hashlib.sha256(PAYLOAD).hexdigest()
 
 
-def serve(files):
+def serve(testcase, files):
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             body = files.get(self.path)
@@ -39,9 +39,7 @@ def serve(files):
         def log_message(self, *args):
             pass
 
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server
+    return support.serve_http(testcase, Handler)
 
 
 class DiscoveryTests(unittest.TestCase):
@@ -73,8 +71,7 @@ class DiscoveryTests(unittest.TestCase):
 
 class FetchTests(unittest.TestCase):
     def fetch(self, files, name="image-a.qcow2"):
-        server = serve(files)
-        self.addCleanup(server.shutdown)
+        server = serve(self, files)
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(lambda: __import__("shutil").rmtree(folder, ignore_errors=True))
         url = "http://127.0.0.1:%d/%s" % (server.server_address[1], name)
@@ -137,8 +134,7 @@ class CLITests(unittest.TestCase):
     def run_cli(self, folder, files, terraform_inputs, command, extra=()):
         servers = self.__dict__.setdefault("_servers", {})
         if id(files) not in servers:
-            servers[id(files)] = serve(files)
-            self.addCleanup(servers[id(files)].shutdown)
+            servers[id(files)] = serve(self, files)
         port = servers[id(files)].server_address[1]
         text = json.dumps(terraform_inputs).replace("PORT", str(port))
         context = folder / "context.json"

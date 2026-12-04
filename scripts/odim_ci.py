@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 from .odim_context import normalize_event, config_value
-from .odim_guard import SSHProbe, select_target, wait_for_ready, rewrite_kubeconfig
+from .odim_guard import READY_CONSECUTIVE, SSHProbe, select_target, wait_for_ready, rewrite_kubeconfig
 from .odim_provision import Provisioner
 from . import odim_cores
 from .odim_dispatch import build_payload, post_dispatch, DispatchRejected, DispatchUncertain
@@ -189,13 +189,13 @@ def run_gate(args, context):
     else:
         target = {"address": context["cluster_ip"], "name": context["cluster_name"]}
     probe = SSHProbe(target["address"], user=context["cluster_user"], minimum=context["minimum_ready_nodes"], via=ssh_via(), identity=os.environ.get("ODIM_SSH_IDENTITY") or None, password=os.environ.get("SSHPASS") or None)
-    result = wait_for_ready(probe, timeout=context["readiness_timeout_s"], interval=args.interval, consecutive=3)
+    result = wait_for_ready(probe, timeout=context["readiness_timeout_s"], interval=args.interval, consecutive=READY_CONSECUTIVE)
     report = {
         **base,
         **result,
         "target": target,
         "minimum_ready_nodes": context["minimum_ready_nodes"],
-        "required_consecutive": 3,
+        "required_consecutive": READY_CONSECUTIVE,
         "status": "ready" if result["ready"] else "timeout",
         "observed_at_utc": datetime.now(timezone.utc).isoformat(),
     }

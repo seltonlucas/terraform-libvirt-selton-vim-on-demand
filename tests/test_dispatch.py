@@ -1,6 +1,7 @@
 import base64
 from datetime import datetime, timezone
 import unittest
+from unittest import mock
 try:
     from scripts import odim_dispatch as dispatch
 except ImportError:
@@ -111,6 +112,21 @@ class HTTPDispatchTests(unittest.TestCase):
         self.assertEqual(calls, ["POST"])
         self.assertNotIn("SYNTHETIC_TEST_TOKEN", str(caught.exception))
 
+    def test_without_a_sender_the_shared_no_redirect_opener_is_used(self):
+        from scripts import odim_http
+        import urllib.error
+        calls = []
+
+        class Opener:
+            def open(self, request, timeout):
+                calls.append((request.full_url, timeout))
+                raise urllib.error.URLError("synthetic")
+
+        with mock.patch.object(odim_http, "build_opener", return_value=Opener()):
+            with self.assertRaises(dispatch.DispatchUncertain):
+                dispatch.post_dispatch(dispatch.build_payload(context_fixture(), report_fixture()), "TEST", TARGET)
+        self.assertEqual(calls, [("https://api.github.com/repos/seltonlucas/free5gc-osm/actions/workflows/deploy.yaml/dispatches", 20)])
+
     def test_ambiguous_network_failure_is_not_retried(self):
         import urllib.error
         calls = []
@@ -165,6 +181,14 @@ class CoreTargetTests(unittest.TestCase):
     def test_the_payload_ref_comes_from_the_core_not_from_a_fixed_branch(self):
         context = dict(context_fixture(), core_ref="release/1")
         self.assertEqual(dispatch.build_payload(context, report_fixture())["ref"], "release/1")
+
+    def test_the_payload_sends_exactly_the_inputs_the_core_workflow_declares(self):
+        # free5gc-osm pins the same nine names against deploy.yaml in its own tests.
+        inputs = dispatch.build_payload(context_fixture(), report_fixture())["inputs"]
+        self.assertEqual(sorted(inputs), sorted([
+            "cluster_ip", "cluster_name", "config_base64", "experiment_id", "minimum_ready_nodes",
+            "readiness_timeout_s", "cluster_user", "upstream_run_id", "upstream_run_attempt",
+        ]))
 
     def test_no_core_means_no_payload(self):
         for value in ("", None):

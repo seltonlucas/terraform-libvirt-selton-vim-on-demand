@@ -80,19 +80,19 @@ class CleanupWorkflowTests(unittest.TestCase):
         self.assertNotIn("-L 127.0.0.1", block)
 
     def test_the_order_is_state_before_busy_check_before_removal_before_state_after(self):
-        self.order("Validate the inputs", "Configure SSH", "Open libvirt tunnel", "Host before", "Plan", "Refuse while the pipeline is running", "Remove", "Host after", "Close the tunnel")
+        self.order("Validate the inputs", "Configure SSH", "Open libvirt tunnel", "Inventory the host before", "Plan the removal", "Refuse while the pipeline is running", "Remove the group", "Inventory the host after", "Close the tunnel")
 
     def test_removal_happens_only_in_apply_mode_with_the_typed_confirmation(self):
-        remove = steps(self.text)["Remove"]
+        remove = steps(self.text)["Remove the group"]
         self.assertIn("inputs.mode == 'apply'", remove.split("run:", 1)[0])
         self.assertIn("--confirm", remove)
         self.assertIn("apply --group", remove)
         for name, block in steps(self.text).items():
-            if name != "Remove":
+            if name != "Remove the group":
                 self.assertNotIn("odim_reaper --uri \"$ODIM_LIBVIRT_URI\" apply", block, name)
 
     def test_the_plan_is_shown_for_dry_run_and_apply_but_never_removes(self):
-        plan = steps(self.text)["Plan"]
+        plan = steps(self.text)["Plan the removal"]
         self.assertIn("inputs.mode != 'list'", plan.split("run:", 1)[0])
         self.assertIn("plan --group", plan)
         self.assertNotIn("apply", plan.replace("applies", ""))

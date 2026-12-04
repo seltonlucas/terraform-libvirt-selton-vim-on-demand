@@ -1,18 +1,33 @@
 name: ODIM guard offline tests
 on:
-  push:
-    branches: [ci/readiness-gated-dispatch]
-    paths: ["scripts/**", "tests/**", ".github/workflows/guard-tests.yaml"]
   pull_request:
-    branches: [metrics]
-    paths: ["scripts/**", "tests/**", ".github/workflows/**"]
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 jobs:
   unit-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - name: Offline unit and fake-transport integration tests
+      - name: Check out the repository
+        uses: actions/checkout@v4
+      - name: Lint the workflows
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+        run: |
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$archive" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${archive}"
+          echo "${ACTIONLINT_SHA256}  ${archive}" | sha256sum --check --status
+          tar -xzf "$archive" actionlint
+          ./actionlint -color
+      - name: Install PyYAML when the runner lacks it
+        run: python3 -c "import yaml" 2>/dev/null || sudo apt-get install -y python3-yaml
+      - name: Run the offline tests
         run: python3 -m unittest discover -s tests -v

@@ -5,20 +5,25 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 jobs:
   terraform-lint:
     name: Terraform Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Checkout code
+      - name: Check out the repository
         uses: actions/checkout@v4
 
       - name: Set up Terraform
-        uses: hashicorp/setup-terraform@v2
+        uses: hashicorp/setup-terraform@v3
 
-      - name: Install tflint
-        run: |
-          curl -s https://raw.githubusercontent.com/terraform-linters/tflint/master/install_linux.sh | bash
+      - name: Set up tflint
+        uses: terraform-linters/setup-tflint@v6.3.2
+        with:
+          tflint_version: v0.66.0
 
       - name: Run tflint
         run: tflint
@@ -26,63 +31,67 @@ jobs:
   terraform-fmt:
     name: Terraform Format Check
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
-      - name: Checkout code
+      - name: Check out the repository
         uses: actions/checkout@v4
 
       - name: Set up Terraform
-        uses: hashicorp/setup-terraform@v2
+        uses: hashicorp/setup-terraform@v3
 
-      - name: Run terraform fmt check
+      - name: Check formatting
         run: terraform fmt -check
 
   terraform-validate:
     name: Terraform Validation
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Checkout code
+      - name: Check out the repository
         uses: actions/checkout@v4
 
-      - name: Set up SSH
-        uses: webfactory/ssh-agent@v0.5.3
-        with:
-          ssh-private-key: ${{ secrets.SSH_KEY_GITHUB_ACTIONS }}
-
       - name: Set up Terraform
-        uses: hashicorp/setup-terraform@v2
+        uses: hashicorp/setup-terraform@v3
 
       - name: Initialize Terraform
         run: terraform init
 
-      - name: Run terraform validate
+      - name: Validate the configuration
         run: terraform validate
 
   tfsec:
     name: Terraform tfsec
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Checkout code
+      - name: Check out the repository
         uses: actions/checkout@v4
 
       - name: Set up tfsec
-        run: curl -s https://raw.githubusercontent.com/aquasecurity/tfsec/master/scripts/install_linux.sh | bash
+        env:
+          TFSEC_VERSION: "1.28.14"
+          TFSEC_SHA256: "a32d0799bbefababaa4fcd814da9f4d251cd932789590b99d1d5fcb89ace6f68"
+        run: |
+          curl -fsSL -o tfsec "https://github.com/aquasecurity/tfsec/releases/download/v${TFSEC_VERSION}/tfsec-linux-amd64"
+          echo "${TFSEC_SHA256}  tfsec" | sha256sum --check --status
+          chmod +x tfsec
+          sudo mv tfsec /usr/local/bin/tfsec
 
-      - name: Running tfsec
+      - name: Scan with tfsec
         run: tfsec .
 
   terraform-docs:
+    name: Terraform docs
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-        with:
-          token: ${{ secrets.REPO_ACCESS_TOKEN }}
-          ref: ${{ github.event.pull_request.head.ref }}
+      - name: Check out the repository
+        uses: actions/checkout@v4
 
-      - name: Render terraform docs and push changes back to PR
-        uses: terraform-docs/gh-actions@main
+      - name: Check the generated docs
+        uses: terraform-docs/gh-actions@v1.4.1
         with:
-          token: ${{ secrets.REPO_ACCESS_TOKEN }}
           working-dir: .
           output-file: README.md
           output-method: inject
-          git-push: "true"
+          fail-on-diff: "true"
