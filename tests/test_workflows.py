@@ -12,6 +12,10 @@ def load_workflow(name):
     return document
 
 
+def ondemand_steps():
+    return next(iter(load_workflow("ondemand.yaml")["jobs"].values()))["steps"]
+
+
 class WorkflowWiringTests(unittest.TestCase):
     def test_p2_monitor_passes_only_the_optional_explicit_ca_path(self):
         path = ROOT / ".github/workflows/deploy.yaml"
@@ -116,7 +120,12 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("scripts.odim_ci", step)
         self.assertRegex(step, r"odim-context\.json\" destroy")
         self.assertLess(text.index("name: Upload readiness and handoff evidence"), text.index("name: Destroy after the run"))
-        self.assertLess(text.index("name: Destroy after the run"), text.index("name: Upload Performance Report"))
+        self.assertEqual(ondemand_steps()[-1]["name"], "Destroy after the run")
+
+    def test_durations_come_from_the_step_times_github_records_and_not_from_timers_in_the_workflow(self):
+        text = (ROOT / ".github/workflows/ondemand.yaml").read_text()
+        leftovers = ("Start Timer", "Checkpoint", "Performance", "performance-report", "_duration", "checkout_end", "date +%s", "start-timer", "setup-tf", "id: checkout", "id: init")
+        self.assertEqual([leftover for leftover in leftovers if leftover in text], [])
 
     def test_modules_are_not_fetched_with_an_ssh_key(self):
         text = (ROOT / ".github/workflows/ondemand.yaml").read_text()
