@@ -118,7 +118,6 @@ jobs:
           QEMU_USER: ${{ secrets.USERNAME }}
           QEMU_HOST: ${{ secrets.HOST }}
           QEMU_KEY: ${{ secrets.KEY }}
-          QEMU_PORT: ${{ secrets.HOST }}
           KNOWN_HOSTS: ${{ vars.ODIM_KNOWN_HOSTS }}
           CLUSTER_SSH_KEY: ${{ secrets.CLUSTER_SSH_KEY }}
       
@@ -163,7 +162,6 @@ jobs:
       
       - name: Terraform Apply
         id: apply
-        if: steps.plan.outcome == 'success'
         run: terraform apply -auto-approve tfplan
       
       - name: Terraform Destroy on Apply Failure
@@ -175,16 +173,9 @@ jobs:
         run: scp terraform.tfstate $QEMU_USER@qemu:/home/$QEMU_USER
         env:
           QEMU_USER: ${{ secrets.USERNAME }}
-          QEMU_HOST: ${{ secrets.HOST }}
       
       - name: Get IP addresses from Terraform
-        id: tf-output
-        run: |
-          terraform output -json k8s > k8s.json
-          echo "Terraform Output:"
-          cat k8s.json
-          IPS=$(jq -r 'to_entries | map(.value.domain[]?.address) | join(" ")' k8s.json)
-          echo "ip_list=${IPS}" >> $GITHUB_OUTPUT
+        run: terraform output -json k8s > k8s.json
       
       - name: Provision target node
         if: env.ODIM_PROVISION_GUEST == 'true'

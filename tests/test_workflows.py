@@ -127,6 +127,18 @@ class WorkflowWiringTests(unittest.TestCase):
         leftovers = ("Start Timer", "Checkpoint", "Performance", "performance-report", "_duration", "checkout_end", "date +%s", "start-timer", "setup-tf", "id: checkout", "id: init")
         self.assertEqual([leftover for leftover in leftovers if leftover in text], [])
 
+    def test_dead_environment_outputs_and_ids_are_gone_but_the_terraform_output_file_is_still_written(self):
+        text = (ROOT / ".github/workflows/ondemand.yaml").read_text()
+        dead = ("QEMU_PORT", "ip_list", "tf-output", "jq ", "cat k8s.json")
+        self.assertEqual([item for item in dead if item in text], [])
+        self.assertIn("terraform output -json k8s > k8s.json", text, "provisioning and the readiness gate read k8s.json")
+
+    def test_apply_needs_no_condition_on_the_plan_because_no_step_continues_on_error(self):
+        steps = ondemand_steps()
+        self.assertEqual([step["name"] for step in steps if "continue-on-error" in step], [])
+        apply = next(step for step in steps if step.get("id") == "apply")
+        self.assertNotIn("if", apply, "a failed plan already skips every later step; add the condition back if plan ever continues on error")
+
     def test_modules_are_not_fetched_with_an_ssh_key(self):
         text = (ROOT / ".github/workflows/ondemand.yaml").read_text()
         self.assertNotIn("GIT_KEY", text)
