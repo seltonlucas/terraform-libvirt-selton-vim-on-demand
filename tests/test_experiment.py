@@ -1,10 +1,13 @@
+import contextlib
 import io
 import json
 import os
 from pathlib import Path
 import http.server
+import shutil
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 from scripts import odim_experiment as exp
@@ -12,6 +15,9 @@ from tests import support
 
 REPO = "owner/pipeline"
 TOKEN = "SYNTHETIC_TOKEN_VALUE"
+PUBLIC_KEY = "ssh-ed25519 " + "A" * 68 + " test@host"
+# The thesis tables read the result rows by these names, in this order.
+COLUMNS = ["profile", "run_id", "conclusion", "image", "image_bytes", "fetch_s", "fetch_mb_per_s", "apply_s", "provision_s", "gate_s", "ready_s", "destroy_s", "total_s"]
 
 
 def fake_github(testcase, state):
@@ -51,11 +57,15 @@ def fake_github(testcase, state):
                 done = state["polls"] >= state.get("polls_to_finish", 2)
                 return self._json({"id": 77, "status": "completed" if done else "in_progress", "conclusion": state.get("conclusion", "success") if done else None, "run_attempt": 1, "name": "ODIM-VIM-exp-1"})
             if path == base + "/runs/77/jobs":
-                return self._json({"jobs": [{"started_at": "2026-11-30T10:00:00Z", "completed_at": "2026-11-30T10:30:00Z", "steps": state["steps"]}]})
+                if state.get("jobs_status"):
+                    return self._send(state["jobs_status"])
+                return self._json({"jobs": [{"conclusion": state.get("job_conclusion", "success"), "started_at": "2026-11-30T10:00:00Z", "completed_at": "2026-11-30T10:30:00Z", "steps": state["steps"]}]})
             if path == base + "/runs/77/artifacts":
                 url = "http://127.0.0.1:%d/blob/1" % self.server.server_address[1]
                 return self._json({"artifacts": [{"name": "performance-report", "archive_download_url": url + "x"}, {"name": "readiness-77-1", "archive_download_url": base_url(self) + base + "/artifacts/9/zip"}]})
             if path == base + "/artifacts/9/zip":
+                if state.get("zip_status"):
+                    return self._send(state["zip_status"])
                 return self._send(302, b"", [("Location", "http://127.0.0.1:%d/blob/1" % self.server.server_address[1])])
             if path == "/blob/1":
                 state["blob_auth"] = self.headers.get("Authorization")
@@ -229,6 +239,200 @@ class ExperimentTests(unittest.TestCase):
             exp.Api("http://api.github.com", "t")
         with self.assertRaises(exp.ExperimentError):
             exp.Api("https://evil.example", "t")
+
+
+class RunTimeToleranceTests(unittest.TestCase):
+    """The local clock is not GitHub's clock: find_run must not depend on them agreeing to the second."""
+    def setUp(self):
+        self.state = new_state()
+        self.server = fake_github(self, self.state)
+        self.api = exp.Api("http://127.0.0.1:%d" % self.server.server_address[1], TOKEN, retries=0, delay=0)
+
+    def created(self, stamp):
+        self.state["runs"] = [{"id": 77, "name": "ODIM-VIM-exp-1", "created_at": stamp, "event": "workflow_dispatch"}]
+
+    def test_a_run_created_a_little_before_the_dispatch_time_is_still_found(self):
+        self.created("2026-11-30T09:58:30Z")
+        self.assertEqual(exp.find_run(self.api, REPO, "exp-1", "2026-11-30T10:00:00Z", attempts=1, delay=0), 77)
+
+    def test_a_run_created_long_before_the_dispatch_time_is_not_taken(self):
+        self.created("2026-11-30T09:55:00Z")
+        with self.assertRaises(exp.ExperimentError):
+            exp.find_run(self.api, REPO, "exp-1", "2026-11-30T10:00:00Z", attempts=1, delay=0)
+
+
+class StepTimingWarningTests(unittest.TestCase):
+    def setUp(self):
+        self.state = new_state()
+        self.server = fake_github(self, self.state)
+        self.api = exp.Api("http://127.0.0.1:%d" % self.server.server_address[1], TOKEN, retries=0, delay=0)
+
+    def timings(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            result = exp.step_timings(self.api, REPO, 77)
+        return result, err.getvalue()
+
+    def without(self, *names):
+        self.state["steps"] = [item for item in self.state["steps"] if item["name"] not in names]
+
+    def test_a_complete_job_prints_nothing(self):
+        self.assertEqual(self.timings()[1], "")
+
+    def test_a_step_missing_from_a_succeeded_job_counts_as_zero_and_is_reported_in_one_line(self):
+        self.without("Terraform Apply", "Provision target node")
+        result, err = self.timings()
+        self.assertEqual((result["apply"], result["provision"], result["fetch"]), (0, 0, 180))
+        self.assertEqual(len(err.strip().splitlines()), 1, err)
+        self.assertIn("Terraform Apply", err)
+        self.assertIn("Provision target node", err)
+        self.assertIn("77", err)
+
+    def test_missing_steps_of_a_failed_job_are_expected_and_not_reported(self):
+        self.without("Terraform Apply", "Provision target node", "Wait for target Kubernetes readiness")
+        self.state["job_conclusion"] = "failure"
+        result, err = self.timings()
+        self.assertEqual(result["apply"], 0)
+        self.assertEqual(err, "")
+
+
+class FinishedRunTests(unittest.TestCase):
+    """Once a run has finished its row must be written, even when GitHub no longer serves the details."""
+    def setUp(self):
+        self.state = new_state()
+        self.state["polls_to_finish"] = 1
+        self.server = fake_github(self, self.state)
+        self.api = exp.Api("http://127.0.0.1:%d" % self.server.server_address[1], TOKEN, retries=1, delay=0)
+
+    def run_once(self):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(exp, "find_run", return_value=77), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            row = exp.run_once(self.api, REPO, "main", "prebuilt", PUBLIC_KEY)
+        return row, out.getvalue(), err.getvalue()
+
+    def test_a_complete_row_has_the_thesis_columns_in_order(self):
+        row, out, err = self.run_once()
+        self.assertEqual(list(row), COLUMNS)
+        self.assertEqual((row["conclusion"], row["fetch_s"], row["ready_s"], row["total_s"]), ("success", 180, 960, 1800))
+        self.assertEqual(err, "")
+
+    def test_unreadable_timings_leave_none_but_keep_the_run_id_conclusion_and_image(self):
+        self.state["jobs_status"] = 410
+        row, out, err = self.run_once()
+        self.assertEqual(list(row), COLUMNS)
+        self.assertEqual((row["profile"], row["run_id"], row["conclusion"]), ("prebuilt", 77, "success"))
+        for key in ("fetch_s", "apply_s", "provision_s", "gate_s", "ready_s", "destroy_s", "total_s"):
+            self.assertIsNone(row[key], key)
+        self.assertEqual((row["image"], row["image_bytes"], row["fetch_mb_per_s"]), ("odim-packer-focal-20261130.qcow2", 3148939264, 17.49))
+        self.assertIn("run 77", err)
+        self.assertNotIn(TOKEN, err)
+
+    def test_an_unreadable_artifact_leaves_the_image_columns_none_and_keeps_the_timings(self):
+        self.state["zip_status"] = 410
+        row, out, err = self.run_once()
+        self.assertEqual(list(row), COLUMNS)
+        self.assertEqual((row["image"], row["image_bytes"], row["fetch_mb_per_s"]), (None, None, None))
+        self.assertEqual((row["fetch_s"], row["apply_s"], row["ready_s"], row["total_s"]), (180, 120, 960, 1800))
+        self.assertIn("run 77", err)
+
+    def test_a_server_error_after_the_retries_is_handled_like_any_unreadable_answer(self):
+        self.state["jobs_status"] = 503
+        row, out, err = self.run_once()
+        self.assertEqual((row["run_id"], row["conclusion"], row["total_s"]), (77, "success", None))
+        self.assertIn("run 77", err)
+
+    def test_a_garbled_job_document_is_also_just_unreadable(self):
+        self.state["steps"] = [{"name": "Fetch images", "started_at": "yesterday", "completed_at": "today"}]
+        row, out, err = self.run_once()
+        self.assertEqual((row["run_id"], row["conclusion"], row["total_s"]), (77, "success", None))
+        self.assertIn("run 77", err)
+
+
+class MainTests(unittest.TestCase):
+    """Exit codes: 0 all runs succeeded, 1 a run did not succeed, 2 the series could not be run (setup or API trouble)."""
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.directory, ignore_errors=True)
+        self.token = self.directory / "token.env"
+        self.token.write_text("GITHUB_ACTIONS_TOKEN=abc123\n")
+        self.token.chmod(0o600)
+        self.key = self.directory / "key.pub"
+        self.key.write_text(PUBLIC_KEY + "\n")
+        self.results = self.directory / "results.jsonl"
+
+    def main(self, api_base="http://127.0.0.1:9", **files):
+        argv = ["--profile", "prebuilt", "--repo", REPO, "--api-base", api_base, "--results", str(self.results),
+                "--token-file", str(files.get("token", self.token)), "--pubkey-file", str(files.get("key", self.key))]
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = exp.main(argv)
+            except SystemExit as stop:
+                code = stop.code
+        return code, out.getvalue(), err.getvalue()
+
+    def assert_one_line_exit_2(self, **kwargs):
+        code, out, err = self.main(**kwargs)
+        self.assertEqual(code, 2)
+        self.assertEqual(len(err.strip().splitlines()), 1, err)
+        self.assertNotIn("Traceback", err)
+        self.assertNotIn("abc123", err)
+        self.assertFalse(self.results.exists())
+
+    def test_a_missing_token_file_is_a_setup_error(self):
+        self.assert_one_line_exit_2(token=self.directory / "missing.env")
+
+    def test_a_token_file_that_is_not_private_is_a_setup_error(self):
+        self.token.chmod(0o644)
+        self.assert_one_line_exit_2()
+
+    def test_a_token_file_that_is_not_text_is_a_setup_error(self):
+        self.token.write_bytes(b"\xff\xfe\x00GITHUB_ACTIONS_TOKEN=abc123\n")
+        self.assert_one_line_exit_2()
+
+    def test_a_missing_public_key_file_is_a_setup_error(self):
+        self.assert_one_line_exit_2(key=self.directory / "missing.pub")
+
+    def test_a_public_key_file_without_an_ed25519_key_is_a_setup_error(self):
+        self.key.write_text("this is not a public key\n")
+        self.assert_one_line_exit_2()
+
+    def test_an_api_base_that_is_not_github_is_a_setup_error(self):
+        self.assert_one_line_exit_2(api_base="https://evil.example")
+
+    def test_a_results_file_that_cannot_be_written_is_found_out_before_anything_is_dispatched(self):
+        state, base = self.serve_run()
+        self.results = self.directory / "no-such-directory" / "results.jsonl"
+        code, out, err = self.main(api_base=base)
+        self.assertEqual(code, 2)
+        self.assertEqual(len(err.strip().splitlines()), 1, err)
+        self.assertEqual(state["posts"], [])
+
+    def serve_run(self, **state):
+        server_state = new_state()
+        server_state.update(polls_to_finish=1, **state)
+        server = fake_github(self, server_state)
+        return server_state, "http://127.0.0.1:%d" % server.server_address[1]
+
+    def test_a_succeeded_run_without_readable_timings_still_writes_its_row_and_exits_0(self):
+        state, base = self.serve_run(jobs_status=410)
+        with mock.patch.object(exp, "find_run", return_value=77):
+            code, out, err = self.main(api_base=base)
+        self.assertEqual(code, 0, err)
+        row = json.loads(self.results.read_text())
+        self.assertEqual(list(row), COLUMNS)
+        self.assertEqual((row["run_id"], row["conclusion"], row["total_s"]), (77, "success", None))
+        self.assertIn("run 77", err)
+        self.assertIn("77", out)
+
+    def test_a_failed_run_without_readable_timings_still_writes_its_row_and_exits_1(self):
+        state, base = self.serve_run(jobs_status=410, conclusion="failure")
+        with mock.patch.object(exp, "find_run", return_value=77):
+            code, out, err = self.main(api_base=base)
+        self.assertEqual(code, 1, err)
+        row = json.loads(self.results.read_text())
+        self.assertEqual((row["run_id"], row["conclusion"], row["total_s"]), (77, "failure", None))
+        self.assertIn("run 77 did not succeed", err)
 
 
 if __name__ == "__main__":

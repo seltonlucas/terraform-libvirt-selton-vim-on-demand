@@ -16,6 +16,8 @@ import zipfile
 from . import odim_profiles
 
 WORKFLOW = "ondemand.yaml"
+# This machine's clock and GitHub's may disagree (a WSL clock jumps after the host sleeps); a run counts as ours when it was created at most this long before we dispatched.
+CLOCK_SKEW_S = 120
 STEPS = {"Fetch images": "fetch", "Terraform Apply": "apply", "Provision target node": "provision", "Wait for target Kubernetes readiness": "gate", "Destroy after the run": "destroy"}
 
 
@@ -25,13 +27,37 @@ class ExperimentError(Exception):
 
 def read_token(path):
     path = Path(path)
-    info = path.stat()
-    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
-        raise ExperimentError("token file must be a regular file owned by you with mode 600")
-    lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    try:
+        info = path.stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
+            raise ExperimentError("token file must be a regular file owned by you with mode 600")
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        raise ExperimentError("cannot read the token file %s (%s)" % (path, type(error).__name__)) from None
+    lines = [line for line in text.splitlines() if line.strip()]
     if len(lines) != 1 or not lines[0].startswith("GITHUB_ACTIONS_TOKEN=") or len(lines[0]) <= len("GITHUB_ACTIONS_TOKEN="):
         raise ExperimentError("token file must hold exactly one GITHUB_ACTIONS_TOKEN entry")
     return lines[0].split("=", 1)[1].strip().strip("\"'")
+
+
+def read_public_key(path):
+    try:
+        parts = Path(path).read_text(encoding="utf-8").split()
+    except (OSError, UnicodeError) as error:
+        raise ExperimentError("cannot read the public key file %s (%s)" % (path, type(error).__name__)) from None
+    key = " ".join(parts[:3])
+    if not odim_profiles.KEY.fullmatch(key):
+        raise ExperimentError("the public key file %s does not hold an ssh-ed25519 public key" % path)
+    return key
+
+
+def check_results_file(path):
+    # A run can take an hour: find out now, not after it, that its row has nowhere to go.
+    try:
+        with open(path, "a", encoding="utf-8"):
+            pass
+    except OSError as error:
+        raise ExperimentError("cannot write the results file %s (%s)" % (path, type(error).__name__)) from None
 
 
 class _Transient(Exception):
@@ -100,10 +126,15 @@ def dispatch(api, repo, ref, inputs):
         raise ExperimentError("dispatch answered %d" % status)
 
 
+def _parse_time(text):
+    return datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
 def find_run(api, repo, experiment_id, since, attempts=12, delay=5):
+    earliest = _parse_time(since) - datetime.timedelta(seconds=CLOCK_SKEW_S)
     for attempt in range(attempts):
         runs = api.json("/repos/%s/actions/runs?event=workflow_dispatch&per_page=30" % repo)["workflow_runs"]
-        mine = [run for run in runs if run["name"] == "ODIM-VIM-" + experiment_id and run["created_at"] >= since]
+        mine = [run for run in runs if run["name"] == "ODIM-VIM-" + experiment_id and _parse_time(run["created_at"]) >= earliest]
         if mine:
             return max(mine, key=lambda run: run["created_at"])["id"]
         if attempt + 1 < attempts:
@@ -123,16 +154,22 @@ def wait(api, repo, run_id, timeout=7200, interval=20):
 
 
 def _seconds(start, end):
-    parse = lambda text: datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
-    return round((parse(end) - parse(start)).total_seconds())
+    return round((_parse_time(end) - _parse_time(start)).total_seconds())
 
 
 def step_timings(api, repo, run_id):
     job = api.json("/repos/%s/actions/runs/%d/jobs" % (repo, run_id))["jobs"][0]
     timings = {value: 0 for value in STEPS.values()}
+    present = set()
     for step in job["steps"]:
-        if step["name"] in STEPS and step.get("started_at") and step.get("completed_at"):
-            timings[STEPS[step["name"]]] = _seconds(step["started_at"], step["completed_at"])
+        if step["name"] in STEPS:
+            present.add(step["name"])
+            if step.get("started_at") and step.get("completed_at"):
+                timings[STEPS[step["name"]]] = _seconds(step["started_at"], step["completed_at"])
+    absent = [name for name in STEPS if name not in present]
+    if absent and job.get("conclusion") == "success":
+        # Still 0 in the row, as for a step that was skipped; but a renamed step must not pass unnoticed.
+        print("warning: run %d succeeded but its job has no step named %s; their timings count as 0" % (run_id, ", ".join(repr(name) for name in absent)), file=sys.stderr)
     timings["job"] = _seconds(job["started_at"], job["completed_at"])
     return timings
 
@@ -155,11 +192,15 @@ def artifact_json(api, repo, run_id, filename):
 
 
 def make_row(profile, run_id, conclusion, timings, fetch):
-    image = (fetch or {}).get("images") or [{}]
-    image = image[0]
+    """One result row; None where a value could not be read (timings or fetch report missing), 0 for a step that did not run."""
+    images = fetch.get("images") if isinstance(fetch, dict) else None
+    image = images[0] if isinstance(images, list) and images and isinstance(images[0], dict) else {}
+    timings = timings or {}
+    parts = ("fetch", "apply", "provision", "gate")
+    ready = sum(timings[key] for key in parts) if all(key in timings for key in parts) else None
     return {"profile": profile, "run_id": run_id, "conclusion": conclusion, "image": image.get("name"), "image_bytes": image.get("bytes"),
-            "fetch_s": timings["fetch"], "fetch_mb_per_s": image.get("mb_per_s"), "apply_s": timings["apply"], "provision_s": timings["provision"], "gate_s": timings["gate"],
-            "ready_s": timings["fetch"] + timings["apply"] + timings["provision"] + timings["gate"], "destroy_s": timings["destroy"], "total_s": timings["job"]}
+            "fetch_s": timings.get("fetch"), "fetch_mb_per_s": image.get("mb_per_s"), "apply_s": timings.get("apply"), "provision_s": timings.get("provision"), "gate_s": timings.get("gate"),
+            "ready_s": ready, "destroy_s": timings.get("destroy"), "total_s": timings.get("job")}
 
 
 def format_table(rows):
@@ -172,6 +213,19 @@ def format_table(rows):
     return "\n".join(lines) + "\n"
 
 
+# What a read of a finished run's details can raise: the API (ExperimentError) or a document of an unexpected shape.
+_UNREADABLE = (ExperimentError, LookupError, TypeError, AttributeError, ValueError, zipfile.BadZipFile)
+
+
+def _read_after_run(run_id, what, read, *arguments):
+    try:
+        return read(*arguments)
+    except _UNREADABLE as error:
+        reason = str(error) if isinstance(error, ExperimentError) else type(error).__name__
+        print("run %d: could not read the %s (%s); its row keeps None for it" % (run_id, what, reason), file=sys.stderr)
+        return None
+
+
 def run_once(api, repo, ref, profile, public_key, **options):
     experiment_id = "%s-%s" % (profile, datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dt%H%M%S"))
     inputs = odim_profiles.dispatch_inputs(profile, public_key, experiment_id, **options)
@@ -180,7 +234,9 @@ def run_once(api, repo, ref, profile, public_key, **options):
     run_id = find_run(api, repo, experiment_id, started)
     print("%s: run %d dispatched (%s)" % (profile, run_id, experiment_id), flush=True)
     final = wait(api, repo, run_id)
-    return make_row(profile, run_id, final["conclusion"], step_timings(api, repo, run_id), artifact_json(api, repo, run_id, "image-fetch.json"))
+    timings = _read_after_run(run_id, "step timings", step_timings, api, repo, run_id)
+    fetch = _read_after_run(run_id, "image fetch report", artifact_json, api, repo, run_id, "image-fetch.json")
+    return make_row(profile, run_id, final["conclusion"], timings, fetch)
 
 
 def main(argv=None):
@@ -197,11 +253,12 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not 1 <= args.repeat <= 20:
         parser.error("--repeat must be between 1 and 20")
-    api = Api(args.api_base, read_token(args.token_file))
-    parts = Path(args.pubkey_file).read_text(encoding="utf-8").split()
-    public_key = " ".join(parts[:3])
     rows = []
     try:
+        api = Api(args.api_base, read_token(args.token_file))
+        public_key = read_public_key(args.pubkey_file)
+        if args.results:
+            check_results_file(args.results)
         for _ in range(args.repeat):
             for profile in args.profile:
                 row = run_once(api, args.repo, args.ref, profile, public_key, destroy_after=not args.keep_vms)
