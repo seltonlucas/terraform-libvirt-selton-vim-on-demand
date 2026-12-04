@@ -99,7 +99,7 @@ Both profiles reach the same cluster: the same chart gives 16 of 16 pods ready, 
 python3 -m scripts.odim_experiment --profile clean --profile prebuilt --repeat 3 --results results.jsonl
 ```
 
-The runner dispatches each profile, waits for the run and prints a timing table in seconds: fetch, apply, provision, gate, destroy, total (ready = fetch + apply + provision + gate). It reads the token from a private file with one `GITHUB_ACTIONS_TOKEN=` entry (fine-grained, Actions read and write on this repository only) and runs the series one run at a time, stopping at the first failure so that nothing else starts on a host that may need cleanup. Run `ODIM VM cleanup` in `list` mode before and after a series.
+The runner dispatches each profile, waits for the run and prints a timing table in seconds: fetch, apply, provision, gate, destroy, total (ready = fetch + apply + provision + gate). With `--shuffle-seed N` the profiles run in a balanced random order inside each repeat (each goes first equally often) and the order is printed first. It reads the token from a private file with one `GITHUB_ACTIONS_TOKEN=` entry (fine-grained, Actions read and write on this repository only) and runs the series one run at a time, stopping at the first failure so that nothing else starts on a host that may need cleanup. Run `ODIM VM cleanup` in `list` mode before and after a series.
 
 ## Handoff
 
