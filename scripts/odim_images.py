@@ -13,6 +13,8 @@ import urllib.request
 IMAGE_URL = re.compile(r"http://127\.0\.0\.1:[0-9]{2,5}/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.qcow2")
 MAX_BYTES = 20 << 30
 CHUNK = 1 << 20
+# Seconds one request to the image server may take.
+HTTP_TIMEOUT_S = 60
 
 
 class FetchError(Exception):
@@ -72,7 +74,7 @@ def _release(error):
 
 def _get(url, limit):
     try:
-        with urllib.request.urlopen(url, timeout=60) as response:
+        with urllib.request.urlopen(url, timeout=HTTP_TIMEOUT_S) as response:
             return response.read(limit + 1)
     except (urllib.error.URLError, http.client.HTTPException, OSError) as error:
         _release(error)
@@ -94,7 +96,7 @@ def fetch_image(url, directory):
     started = time.monotonic()
     try:
         descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(descriptor, "wb") as out, urllib.request.urlopen(url, timeout=60) as response:
+        with os.fdopen(descriptor, "wb") as out, urllib.request.urlopen(url, timeout=HTTP_TIMEOUT_S) as response:
             while True:
                 chunk = response.read(CHUNK)
                 if not chunk:

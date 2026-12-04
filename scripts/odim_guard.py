@@ -10,6 +10,14 @@ import signal
 from .odim_context import identifier, literal_address
 from urllib.parse import urlsplit, urlunsplit
 
+# How many consecutive ready observations make a cluster stable. The gate (odim_ci) waits for this many
+# and the handoff (odim_dispatch) refuses evidence with fewer; both import it from here.
+READY_CONSECUTIVE = 3
+# Seconds one ssh connection attempt, and one kubectl request on the node, may take in a readiness probe.
+SSH_CONNECT_TIMEOUT_S = 5
+KUBECTL_REQUEST_TIMEOUT_S = 5
+
+
 def assess_nodes(document, minimum=1):
     if type(minimum) is not int or minimum < 1:
         raise ValueError("minimum must be a positive integer")
@@ -57,7 +65,7 @@ def assess_nodes(document, minimum=1):
 
 
 
-def wait_for_ready(probe, timeout=900, interval=5, consecutive=3, clock=time.monotonic, sleep=time.sleep):
+def wait_for_ready(probe, timeout=900, interval=5, consecutive=READY_CONSECUTIVE, clock=time.monotonic, sleep=time.sleep):
     if not all(math.isfinite(x) and x > 0 for x in [timeout, interval]) or type(consecutive) is not int or consecutive < 1:
         raise ValueError("positive finite timing and observation count required")
     start = clock()
@@ -109,7 +117,7 @@ class SSHProbe:
         if not identity and not password:
             raise ValueError("cluster SSH credentials are required")
         self.environment = {k: os.environ[k] for k in ["PATH", "HOME", "LANG", "SSH_AUTH_SOCK"] if k in os.environ}
-        self.command = ["ssh", "-o", "ConnectTimeout=5", "-o", "ConnectionAttempts=1", "-o", "StrictHostKeyChecking=accept-new", "-o", "NumberOfPasswordPrompts=1"]
+        self.command = ["ssh", "-o", "ConnectTimeout=%d" % SSH_CONNECT_TIMEOUT_S, "-o", "ConnectionAttempts=1", "-o", "StrictHostKeyChecking=accept-new", "-o", "NumberOfPasswordPrompts=1"]
         if via:
             self.command += ["-J", via]
         if identity:
@@ -126,7 +134,7 @@ class SSHProbe:
     def __call__(self, remaining):
         started = time.monotonic()
         result = {"ready": False, "api_ready": False, "reason": "ssh_unavailable"}
-        command = "sudo -n microk8s.kubectl --request-timeout=5s get --raw=/readyz"
+        command = "sudo -n microk8s.kubectl --request-timeout=%ds get --raw=/readyz" % KUBECTL_REQUEST_TIMEOUT_S
         try:
             response = self.runner([*self.command, command], capture_output=True, text=True, timeout=remaining, env=self.environment)
             if response.returncode != 0:
@@ -136,7 +144,7 @@ class SSHProbe:
             remaining -= time.monotonic() - started
             if remaining <= 0:
                 return {**result, "reason": "probe_timeout"}
-            command = "sudo -n microk8s.kubectl --request-timeout=5s get nodes -o json"
+            command = "sudo -n microk8s.kubectl --request-timeout=%ds get nodes -o json" % KUBECTL_REQUEST_TIMEOUT_S
             response = self.runner([*self.command, command], capture_output=True, text=True, timeout=remaining, env=self.environment)
             if response.returncode != 0:
                 return {**result, "api_ready": True, "reason": "nodes_unavailable"}

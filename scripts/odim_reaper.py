@@ -219,7 +219,7 @@ def pipeline_busy(repo, token, own_run_id, fetch=None):
 
 def http_json(url, token):
     headers = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json", "User-Agent": "odim-reaper"}
-    return odim_http.get_json(url, headers, timeout=30)
+    return odim_http.get_json(url, headers)
 
 
 def parser():

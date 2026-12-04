@@ -17,6 +17,8 @@ from . import odim_http, odim_profiles
 WORKFLOW = "ondemand.yaml"
 # This machine's clock and GitHub's may disagree (a WSL clock jumps after the host sleeps); a run counts as ours when it was created at most this long before we dispatched.
 CLOCK_SKEW_S = 120
+# Seconds one GitHub API request may take.
+API_TIMEOUT_S = 60
 STEPS = {"Fetch images": "fetch", "Terraform Apply": "apply", "Provision target node": "provision", "Wait for target Kubernetes readiness": "gate", "Destroy after the run": "destroy"}
 
 
@@ -92,7 +94,7 @@ class Api:
             headers["Authorization"] = "Bearer " + self._token
         data = json.dumps(body).encode() if body is not None else None
         try:
-            return odim_http.request(method, url, headers=headers, body=data, timeout=60, opener=self._opener)
+            return odim_http.request(method, url, headers=headers, body=data, timeout=API_TIMEOUT_S, opener=self._opener)
         except odim_http.UnsafeUrl as error:
             raise ExperimentError(str(error)) from None
         except odim_http.HttpError as error:
