@@ -103,7 +103,7 @@ def new_state():
     return {"posts": [], "gets": [], "polls": 0,
             "runs": [{"id": 5, "name": "ODIM-VIM-older", "created_at": "2026-11-30T09:00:00Z", "event": "workflow_dispatch"},
                      {"id": 77, "name": "ODIM-VIM-exp-1", "created_at": "2099-01-01T00:00:00Z", "event": "workflow_dispatch"}],
-            "steps": [step("Set up job", "00", "01"), step("Fetch images", "01", "04"), step("Terraform Apply", "04", "06"), step("Provision target node", "06", "16"), step("Wait for target Kubernetes readiness", "16", "17"), step("Destroy after the run", "17", "18")],
+            "steps": [step("Set up job", "00", "01"), step("Fetch images", "01", "04"), step("Apply Terraform", "04", "06"), step("Provision the target node", "06", "16"), step("Wait for Kubernetes readiness", "16", "17"), step("Destroy after the run", "17", "18")],
             "fetch": {"images": [{"name": "odim-packer-focal-20261130.qcow2", "bytes": 3148939264, "seconds": 180.0, "mb_per_s": 17.49, "verified": True}]}}
 
 
@@ -315,16 +315,16 @@ class StepTimingWarningTests(unittest.TestCase):
         self.assertEqual(self.timings()[1], "")
 
     def test_a_step_missing_from_a_succeeded_job_counts_as_zero_and_is_reported_in_one_line(self):
-        self.without("Terraform Apply", "Provision target node")
+        self.without("Apply Terraform", "Provision the target node")
         result, err = self.timings()
         self.assertEqual((result["apply"], result["provision"], result["fetch"]), (0, 0, 180))
         self.assertEqual(len(err.strip().splitlines()), 1, err)
-        self.assertIn("Terraform Apply", err)
-        self.assertIn("Provision target node", err)
+        self.assertIn("Apply Terraform", err)
+        self.assertIn("Provision the target node", err)
         self.assertIn("77", err)
 
     def test_missing_steps_of_a_failed_job_are_expected_and_not_reported(self):
-        self.without("Terraform Apply", "Provision target node", "Wait for target Kubernetes readiness")
+        self.without("Apply Terraform", "Provision the target node", "Wait for Kubernetes readiness")
         self.state["job_conclusion"] = "failure"
         result, err = self.timings()
         self.assertEqual(result["apply"], 0)

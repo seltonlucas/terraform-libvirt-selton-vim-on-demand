@@ -161,7 +161,7 @@ jobs:
         id: plan
         run: python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" plan
 
-      - name: Terraform Apply
+      - name: Apply Terraform
         id: apply
         run: terraform apply -input=false -no-color -auto-approve tfplan
 
@@ -178,7 +178,7 @@ jobs:
       - name: Read the node addresses
         run: terraform output -json k8s > k8s.json
 
-      - name: Provision target node
+      - name: Provision the target node
         if: env.ODIM_PROVISION_GUEST == 'true'
         env:
           SSHPASS: ${{ secrets.CLUSTER_PASSWORD }}
@@ -187,7 +187,7 @@ jobs:
           provision --script provision/guest_provision.sh --terraform-output k8s.json
           --report metrics/guest-provisioning.json
 
-      - name: Wait for target Kubernetes readiness
+      - name: Wait for Kubernetes readiness
         id: cluster-ready
         env:
           SSHPASS: ${{ secrets.CLUSTER_PASSWORD }}

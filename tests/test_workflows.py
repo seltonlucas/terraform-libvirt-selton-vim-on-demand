@@ -64,12 +64,12 @@ class WorkflowWiringTests(unittest.TestCase):
         path = ROOT / ".github/workflows/ondemand.yaml"
         text = path.read_text()
         self.assertIn("provision_guest:", text)
-        step = text.split("name: Provision target node", 1)[1].split("      - name:", 1)[0]
+        step = text.split("name: Provision the target node", 1)[1].split("      - name:", 1)[0]
         self.assertIn("env.ODIM_PROVISION_GUEST == 'true'", step)
         self.assertIn("scripts.odim_ci", step)
         self.assertIn("provision/guest_provision.sh", step)
-        self.assertLess(text.index("name: Read the node addresses"), text.index("name: Provision target node"))
-        self.assertLess(text.index("name: Provision target node"), text.index("id: cluster-ready"))
+        self.assertLess(text.index("name: Read the node addresses"), text.index("name: Provision the target node"))
+        self.assertLess(text.index("name: Provision the target node"), text.index("id: cluster-ready"))
         self.assertNotIn(chr(36) + "{{ inputs.provision_guest }}", text)
 
 

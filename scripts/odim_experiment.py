@@ -20,7 +20,7 @@ WORKFLOW = "ondemand.yaml"
 CLOCK_SKEW_S = 120
 # Seconds one GitHub API request may take.
 API_TIMEOUT_S = 60
-STEPS = {"Fetch images": "fetch", "Terraform Apply": "apply", "Provision target node": "provision", "Wait for target Kubernetes readiness": "gate", "Destroy after the run": "destroy"}
+STEPS = {"Fetch images": "fetch", "Apply Terraform": "apply", "Provision the target node": "provision", "Wait for Kubernetes readiness": "gate", "Destroy after the run": "destroy"}
 
 
 class ExperimentError(Exception):
