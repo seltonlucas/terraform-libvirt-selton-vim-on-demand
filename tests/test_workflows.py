@@ -2,6 +2,8 @@ from pathlib import Path
 import re
 import unittest
 
+from scripts import odim_experiment
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -32,8 +34,8 @@ class WorkflowWiringTests(unittest.TestCase):
         text = path.read_text()
         self.assertIn("id: cluster-ready", text)
         self.assertIn("scripts.odim_ci", text)
-        self.assertLess(text.index("context p1"), text.index("Terraform Init"))
-        self.assertLess(text.index("id: cluster-ready"), text.index("name: Dispatch the core after readiness"))
+        self.assertLess(text.index("context p1"), text.index("name: Initialize Terraform"))
+        self.assertLess(text.index("id: cluster-ready"), text.index("name: Hand over to the core"))
         self.assertIn("steps.cluster-ready.outputs.ready", text)
         self.assertIn("ODIM_CORE", text)
         self.assertNotIn(chr(36) + "{{ inputs.terraform_variables }}", text)
@@ -62,7 +64,7 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("env.ODIM_PROVISION_GUEST == 'true'", step)
         self.assertIn("scripts.odim_ci", step)
         self.assertIn("provision/guest_provision.sh", step)
-        self.assertLess(text.index("name: Get IP addresses from Terraform"), text.index("name: Provision target node"))
+        self.assertLess(text.index("name: Read the node addresses"), text.index("name: Provision target node"))
         self.assertLess(text.index("name: Provision target node"), text.index("id: cluster-ready"))
         self.assertNotIn(chr(36) + "{{ inputs.provision_guest }}", text)
 
@@ -88,12 +90,12 @@ class WorkflowWiringTests(unittest.TestCase):
 
     def test_state_copy_to_the_host_is_optional(self):
         text = (ROOT / ".github/workflows/ondemand.yaml").read_text()
-        step = text.split("name: Copy state", 1)[1].split("      - name:", 1)[0]
+        step = text.split("name: Copy the Terraform state", 1)[1].split("      - name:", 1)[0]
         self.assertIn("vars.ODIM_COPY_STATE == 'true'", step)
 
     def test_cleanup_after_a_failed_apply_uses_the_same_inputs_as_the_plan(self):
         text = (ROOT / ".github/workflows/ondemand.yaml").read_text()
-        step = text.split("name: Terraform Destroy on Apply Failure", 1)[1].split("      - name:", 1)[0]
+        step = text.split("name: Destroy after a failed apply", 1)[1].split("      - name:", 1)[0]
         self.assertIn("scripts.odim_ci", step)
         self.assertIn("destroy", step)
         self.assertNotIn("terraform destroy", step)
@@ -105,8 +107,8 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertRegex(step, r"odim-context\.json\" fetch-images")
         self.assertIn("--report metrics/image-fetch.json", step)
         self.assertLess(text.index("name: Open libvirt tunnel"), text.index("name: Fetch images"))
-        self.assertLess(text.index("name: Fetch images"), text.index("name: Terraform Init"))
-        self.assertIn("metrics/*.json", text.split("name: Upload readiness and handoff evidence", 1)[1].split("      - name:", 1)[0])
+        self.assertLess(text.index("name: Fetch images"), text.index("name: Initialize Terraform"))
+        self.assertIn("metrics/*.json", text.split("name: Upload the evidence", 1)[1].split("      - name:", 1)[0])
 
     def test_destroy_after_is_optional_and_runs_after_the_evidence_is_saved(self):
         text = (ROOT / ".github/workflows/ondemand.yaml").read_text()
@@ -120,7 +122,7 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("github.event.client_payload.destroy_after == true", step)
         self.assertIn("scripts.odim_ci", step)
         self.assertRegex(step, r"odim-context\.json\" destroy")
-        self.assertLess(text.index("name: Upload readiness and handoff evidence"), text.index("name: Destroy after the run"))
+        self.assertLess(text.index("name: Upload the evidence"), text.index("name: Destroy after the run"))
         self.assertEqual(ondemand_steps()[-1]["name"], "Destroy after the run")
 
     def test_durations_come_from_the_step_times_github_records_and_not_from_timers_in_the_workflow(self):
@@ -204,7 +206,7 @@ class WorkflowWiringTests(unittest.TestCase):
         if not path.exists():
             self.skipTest("P1 workflow not in this repository")
         text = path.read_text()
-        name = "name: Record disabled core handoff"
+        name = "name: Record the disabled handoff"
         self.assertIn(name, text, "disabled handoff needs an explicit report")
         step = text.split(name, 1)[1].split("      - name:", 1)[0]
         self.assertIn("ODIM_CORE", step)
@@ -257,6 +259,18 @@ class WorkflowFormatTests(unittest.TestCase):
     def test_the_p1_steps_run_under_bash_with_pipefail(self):
         self.assertEqual(load_workflow("ondemand.yaml")["defaults"], {"run": {"shell": "bash"}})
 
+    def test_the_single_job_is_named_after_what_it_does(self):
+        self.assertEqual(list(load_workflow("ondemand.yaml")["jobs"]), ["provision"])
+
+    def test_step_names_are_sentence_case_except_the_ones_the_experiment_runner_looks_up(self):
+        proper_nouns = {"Terraform", "SSH", "Kubernetes"}
+        for name in (step["name"] for step in ondemand_steps()):
+            if name in odim_experiment.STEPS:
+                continue
+            first, *rest = name.split()
+            self.assertTrue(first[0].isupper(), name)
+            self.assertEqual([word for word in rest if word[0].isupper() and word not in proper_nouns], [], name)
+
     def test_terraform_init_and_apply_never_prompt_and_never_colour_the_log(self):
         calls = [line.strip() for step in ondemand_steps() for line in str(step.get("run", "")).splitlines() if re.search(r"\bterraform (init|apply)\b", line)]
         self.assertEqual(len(calls), 2, calls)
@@ -286,10 +300,10 @@ class CoreHandoffWiringTests(unittest.TestCase):
             self.assertNotIn(old, self.text)
 
     def test_the_handoff_runs_only_when_a_core_is_chosen(self):
-        dispatch = self.text.split("name: Dispatch the core after readiness", 1)[1].split("      - name:", 1)[0]
+        dispatch = self.text.split("name: Hand over to the core", 1)[1].split("      - name:", 1)[0]
         self.assertIn("env.ODIM_CORE != ''", dispatch)
         self.assertIn("secrets[env.ODIM_CORE_TOKEN_SECRET]", dispatch)
-        disabled = self.text.split("name: Record disabled core handoff", 1)[1].split("      - name:", 1)[0]
+        disabled = self.text.split("name: Record the disabled handoff", 1)[1].split("      - name:", 1)[0]
         self.assertIn("env.ODIM_CORE == ''", disabled)
 
     def test_the_token_is_checked_before_anything_is_provisioned(self):

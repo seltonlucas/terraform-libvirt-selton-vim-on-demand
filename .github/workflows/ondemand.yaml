@@ -58,24 +58,24 @@ defaults:
     shell: bash
 
 jobs:
-  ondemand-test:
+  provision:
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
     steps:
-      - name: Checkout
+      - name: Check out the repository
         uses: actions/checkout@v4
 
-      - name: Validate and normalize event
+      - name: Validate the event
         run: python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" context p1
 
-      - name: Setup Terraform
+      - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
         with:
           # The wrapper adds output of its own, which would corrupt the JSON saved as k8s.json.
           terraform_wrapper: false
 
-      - name: Install genisoimage
+      - name: Install genisoimage and sshpass
         run: |
           sudo apt-get update
           sudo apt-get install -y genisoimage sshpass
@@ -152,10 +152,10 @@ jobs:
             exit 1
           fi
 
-      - name: Terraform Init
+      - name: Initialize Terraform
         run: terraform init -input=false -no-color
 
-      - name: Terraform Plan
+      - name: Plan Terraform
         id: plan
         run: python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" plan
 
@@ -163,17 +163,17 @@ jobs:
         id: apply
         run: terraform apply -input=false -no-color -auto-approve tfplan
 
-      - name: Terraform Destroy on Apply Failure
+      - name: Destroy after a failed apply
         if: failure() && steps.apply.outcome == 'failure'
         run: python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" destroy
 
-      - name: Copy state
+      - name: Copy the Terraform state
         if: vars.ODIM_COPY_STATE == 'true'
         run: scp terraform.tfstate "$QEMU_USER@qemu:/home/$QEMU_USER"
         env:
           QEMU_USER: ${{ secrets.USERNAME }}
 
-      - name: Get IP addresses from Terraform
+      - name: Read the node addresses
         run: terraform output -json k8s > k8s.json
 
       - name: Provision target node
@@ -193,13 +193,13 @@ jobs:
           python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json"
           gate --terraform-output k8s.json --report metrics/vim-readiness.json
 
-      - name: Record disabled core handoff
+      - name: Record the disabled handoff
         if: success() && env.ODIM_CORE == ''
         run: >-
           python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json"
           dispatch --readiness-report metrics/vim-readiness.json --report metrics/dispatch.json
 
-      - name: Dispatch the core after readiness
+      - name: Hand over to the core
         if: success() && steps.cluster-ready.outputs.ready == 'true' && env.ODIM_CORE != ''
         env:
           ODIM_DISPATCH_TOKEN: ${{ secrets[env.ODIM_CORE_TOKEN_SECRET] }}
@@ -207,7 +207,7 @@ jobs:
           python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json"
           dispatch --readiness-report metrics/vim-readiness.json --report metrics/dispatch.json
 
-      - name: Upload readiness and handoff evidence
+      - name: Upload the evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
