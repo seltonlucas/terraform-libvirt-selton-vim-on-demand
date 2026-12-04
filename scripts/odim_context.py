@@ -71,6 +71,8 @@ def normalize_event(stage, event_name, event, run_id, run_attempt):
     if core != "" and (not isinstance(core, str) or core not in odim_cores.names()):
         raise ValueError("unknown core")
     dispatch = core != ""
+    if stage == "p1" and boolean(payload.get("destroy_after", False), "destroy_after") and dispatch:
+        raise ValueError("destroy_after cannot be combined with a core: the VM would be destroyed under the core's deployment")
     address = payload.get("cluster_ip" if stage == "p2" else "target_cluster_ip", "")
     if not isinstance(address, str):
         raise ValueError("cluster_ip must be a literal IP")

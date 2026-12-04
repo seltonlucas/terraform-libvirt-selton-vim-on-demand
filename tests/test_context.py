@@ -167,6 +167,27 @@ class CoreSelectionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.p1(core="free5gc", cluster_name="cp")
 
+    def test_destroy_after_is_refused_together_with_a_core(self):
+        # The pipeline would destroy the VM right after it starts the core, while the core is still deploying onto it.
+        for value in (True, "true"):
+            for event in ("workflow_dispatch", "repository_dispatch"):
+                with self.subTest(value=value, event=event), self.assertRaises(ValueError) as caught:
+                    self.handoff(event=event, destroy_after=value)
+                self.assertIn("destroy_after", str(caught.exception))
+
+    def test_destroy_after_and_a_handoff_are_each_fine_on_their_own(self):
+        for value in (True, "true", False, "false"):
+            with self.subTest(value=value):
+                self.p1(destroy_after=value)
+        for value in (False, "false"):
+            with self.subTest(handoff=value):
+                self.assertEqual(self.handoff(destroy_after=value)["core"], "free5gc")
+
+    def test_a_destroy_after_that_is_not_a_boolean_is_refused(self):
+        for value in ("yes", 1, "TRUE", None, []):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.p1(destroy_after=value)
+
     def test_the_second_stage_does_not_carry_a_core(self):
         result = context.normalize_event("p2", "workflow_dispatch", {"inputs": {"cluster_ip": "192.0.2.10", "cluster_name": "cp", "config_base64": self.CONFIG}}, run_id="1", run_attempt="1")
         self.assertNotIn("core", result)
