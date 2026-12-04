@@ -2,7 +2,6 @@ import contextlib
 import http.client
 import io
 import json
-import os
 from pathlib import Path
 import http.server
 import shutil

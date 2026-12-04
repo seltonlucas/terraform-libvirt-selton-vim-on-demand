@@ -1,7 +1,6 @@
 import contextlib
 import http.client
 import io
-import json
 import unittest
 from unittest import mock
 
