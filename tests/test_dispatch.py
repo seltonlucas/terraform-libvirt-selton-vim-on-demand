@@ -182,6 +182,14 @@ class CoreTargetTests(unittest.TestCase):
         context = dict(context_fixture(), core_ref="release/1")
         self.assertEqual(dispatch.build_payload(context, report_fixture())["ref"], "release/1")
 
+    def test_the_payload_sends_exactly_the_inputs_the_core_workflow_declares(self):
+        # free5gc-osm pins the same nine names against deploy.yaml in its own tests.
+        inputs = dispatch.build_payload(context_fixture(), report_fixture())["inputs"]
+        self.assertEqual(sorted(inputs), sorted([
+            "cluster_ip", "cluster_name", "config_base64", "experiment_id", "minimum_ready_nodes",
+            "readiness_timeout_s", "cluster_user", "upstream_run_id", "upstream_run_attempt",
+        ]))
+
     def test_no_core_means_no_payload(self):
         for value in ("", None):
             with self.subTest(value=value), self.assertRaises(ValueError):
