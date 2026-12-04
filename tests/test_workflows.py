@@ -285,7 +285,7 @@ class WorkflowFormatTests(unittest.TestCase):
 
     def test_step_names_are_sentence_case_except_the_ones_the_experiment_runner_looks_up(self):
         proper_nouns = {"Terraform", "SSH", "Kubernetes"}
-        for workflow in ("ondemand.yaml", "terraform.yaml", "guard-tests.yaml"):
+        for workflow in ("ondemand.yaml", "cleanup.yaml", "terraform.yaml", "guard-tests.yaml"):
             for job in load_workflow(workflow)["jobs"].values():
                 for step in job["steps"]:
                     name = step.get("name", "<unnamed step using %s>" % step.get("uses"))

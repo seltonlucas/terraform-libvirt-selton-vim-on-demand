@@ -112,10 +112,10 @@ jobs:
             -L "$RUNNER_TEMP/odim/libvirt.sock:/run/libvirt/libvirt-sock" qemu
           echo "ODIM_LIBVIRT_URI=qemu+unix:///system?socket=$RUNNER_TEMP/odim/libvirt.sock" >> "$GITHUB_ENV"
 
-      - name: Host before
+      - name: Inventory the host before
         run: python3 -m scripts.odim_reaper --uri "$ODIM_LIBVIRT_URI" list | tee "$RUNNER_TEMP/evidence/before.txt"
 
-      - name: Plan
+      - name: Plan the removal
         if: inputs.mode != 'list'
         env:
           GROUP: ${{ inputs.group }}
@@ -127,14 +127,14 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python3 -m scripts.odim_reaper busy --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID"
 
-      - name: Remove
+      - name: Remove the group
         if: inputs.mode == 'apply'
         env:
           GROUP: ${{ inputs.group }}
           CONFIRM: ${{ inputs.confirm }}
         run: python3 -m scripts.odim_reaper --uri "$ODIM_LIBVIRT_URI" apply --group "$GROUP" --confirm "$CONFIRM" | tee "$RUNNER_TEMP/evidence/remove.txt"
 
-      - name: Host after
+      - name: Inventory the host after
         if: always() && inputs.mode == 'apply' && steps.tunnel.outcome == 'success'
         run: python3 -m scripts.odim_reaper --uri "$ODIM_LIBVIRT_URI" list | tee "$RUNNER_TEMP/evidence/after.txt"
 
