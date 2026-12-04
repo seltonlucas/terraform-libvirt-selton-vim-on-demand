@@ -56,7 +56,7 @@ Set them under Settings > Secrets and variables > Actions. Never paste a secret 
 
 ## Image server
 
-The libvirt host serves guest images from a small read-only HTTP server on its loopback address (`127.0.0.1:8099`). It serves exact file names: `<name>.qcow2` and `<name>.sha256` in `sha256sum` format. To add an image, copy both files into its directory and add a profile entry in `scripts/odim_profiles.py`.
+The libvirt host serves guest images from a small read-only HTTP server on its loopback address (`127.0.0.1:8099`). It serves exact file names: `<name>.qcow2` and `<name>.qcow2.sha256`, the output of `sha256sum`. To add an image, copy both files into its directory and add a profile entry in `scripts/odim_profiles.py`.
 
 ## Preflight
 
