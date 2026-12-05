@@ -95,6 +95,7 @@ def main(argv=None):
     commands.add_parser("destroy")
     fetch_parser = commands.add_parser("fetch-images")
     fetch_parser.add_argument("--report", required=True)
+    fetch_parser.add_argument("--manifest", default=str(odim_images.DEFAULT_MANIFEST))
     dispatch_parser = commands.add_parser("dispatch")
     dispatch_parser.add_argument("--readiness-report", required=True)
     dispatch_parser.add_argument("--report", required=True)
@@ -298,13 +299,14 @@ def run_fetch_images(args, context):
     if context["stage"] != "p1":
         raise ValueError("fetch-images belongs to P1")
     folder = Path(args.context).parent / "images"
-    urls = odim_images.find_image_urls(context["terraform"])
     report = {"schema_version": 1, "phase": "image_fetch", "experiment_id": context.get("experiment_id"), "producer_run_id": context.get("run_id"),
               "producer_run_attempt": context.get("run_attempt"), "images": [], "observed_at_utc": datetime.now(timezone.utc).isoformat()}
     mapping = {}
     try:
+        urls = odim_images.find_image_urls(context["terraform"])
+        pinned = odim_images.load_manifest(args.manifest) if urls else {}
         for url in urls:
-            result = odim_images.fetch_image(url, folder)
+            result = odim_images.fetch_image(url, folder, pinned)
             mapping[url] = result.pop("path")
             report["images"].append(result)
             print("ODIM: fetched %s, %d bytes in %.1f s (%.2f MB/s), checksum verified" % (result["name"], result["bytes"], result["seconds"], result["mb_per_s"]))

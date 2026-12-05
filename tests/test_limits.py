@@ -161,8 +161,9 @@ class TimeoutTests(unittest.TestCase):
             timeouts.append(timeout)
             raise OSError("stop")
 
+        environ = {"ODIM_IMAGE_BUCKET": "odim-images-0123456789", "AWS_REGION": "us-east-1", "AWS_ACCESS_KEY_ID": "id", "AWS_SECRET_ACCESS_KEY": "secret", "AWS_SESSION_TOKEN": "token"}
         with mock.patch.object(odim_images.urllib.request, "urlopen", fake_urlopen), self.assertRaises(odim_images.FetchError):
-            odim_images.fetch_image("http://127.0.0.1:18099/a.qcow2", tempfile.gettempdir())
+            odim_images.fetch_image("image://a.qcow2", tempfile.gettempdir(), {"a.qcow2": "0" * 64}, environ)
         self.assertEqual(timeouts, [odim_images.HTTP_TIMEOUT_S])
 
     def test_the_ssh_and_kubectl_commands_use_the_named_timeouts(self):

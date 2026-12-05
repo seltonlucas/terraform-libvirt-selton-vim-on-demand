@@ -17,7 +17,7 @@ def _integer(value, low, high, label):
     return value
 
 
-def dispatch_inputs(profile, public_key, experiment_id, node="cp01", group="cp", memory=6144, vcpus=2, destroy_after=True, image_port=18099):
+def dispatch_inputs(profile, public_key, experiment_id, node="cp01", group="cp", memory=6144, vcpus=2, destroy_after=True):
     if profile not in PROFILES:
         raise ValueError("unknown profile")
     if not isinstance(public_key, str) or not KEY.fullmatch(public_key):
@@ -29,10 +29,9 @@ def dispatch_inputs(profile, public_key, experiment_id, node="cp01", group="cp",
             raise ValueError("invalid node or group name")
     memory = _integer(memory, 1024, 65536, "memory")
     vcpus = _integer(vcpus, 1, 16, "vcpus")
-    image_port = _integer(image_port, 1024, 65535, "image port")
     chosen = PROFILES[profile]
-    hcl = ('config={%s={img="http://127.0.0.1:%d/%s",nodes=["%s"],pool="%s",libvirt_disk_path="/var/lib/libvirt/pool/%s",memory="%d",vcpus=%d,'
-           'cluster_user="packer",ssh_authorized_keys=["%s"]}}') % (group, image_port, chosen["image"], node, group, group, memory, vcpus, public_key)
+    hcl = ('config={%s={img="image://%s",nodes=["%s"],pool="%s",libvirt_disk_path="/var/lib/libvirt/pool/%s",memory="%d",vcpus=%d,'
+           'cluster_user="packer",ssh_authorized_keys=["%s"]}}') % (group, chosen["image"], node, group, group, memory, vcpus, public_key)
     return {
         "terraform_variables": hcl,
         "cluster_name": group,
