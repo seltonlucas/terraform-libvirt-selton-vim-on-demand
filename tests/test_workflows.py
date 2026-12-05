@@ -362,11 +362,22 @@ class ImageBucketWiringTests(unittest.TestCase):
     def test_the_job_has_no_environment_because_that_would_change_the_subject_of_the_token(self):
         self.assertNotIn("environment", self.job)
 
+    def test_the_three_settings_are_secrets_and_never_variables_because_the_logs_of_a_public_repository_are_public(self):
+        text = (ROOT / ".github/workflows/ondemand.yaml").read_text()
+        for name in ("ODIM_IMAGE_BUCKET", "ODIM_AWS_REGION", "ODIM_AWS_ROLE_ARN"):
+            with self.subTest(name=name):
+                self.assertIn("secrets." + name, text)
+                self.assertNotIn("vars." + name, text)
+
+    def test_the_role_step_tests_a_job_level_copy_of_the_role_because_if_cannot_read_the_secrets_context(self):
+        self.assertEqual(self.job["env"], {"ODIM_AWS_ROLE_ARN": "${{ secrets.ODIM_AWS_ROLE_ARN }}"})
+        self.assertEqual(self.steps["Assume the image reader role"]["if"], "env.ODIM_AWS_ROLE_ARN != ''")
+
     def test_the_role_comes_from_a_commit_pinned_action_that_hands_the_credentials_over_as_outputs_only(self):
         step = self.steps["Assume the image reader role"]
         self.assertRegex(step["uses"], r"^aws-actions/configure-aws-credentials@[0-9a-f]{40}$")
-        self.assertEqual((step["id"], step["if"]), ("image-role", "vars.ODIM_AWS_ROLE_ARN != ''"))
-        self.assertEqual(step["with"], {"role-to-assume": "${{ vars.ODIM_AWS_ROLE_ARN }}", "aws-region": "${{ vars.ODIM_AWS_REGION }}", "mask-aws-account-id": True,
+        self.assertEqual((step["id"], step["if"]), ("image-role", "env.ODIM_AWS_ROLE_ARN != ''"))
+        self.assertEqual(step["with"], {"role-to-assume": "${{ secrets.ODIM_AWS_ROLE_ARN }}", "aws-region": "${{ secrets.ODIM_AWS_REGION }}", "mask-aws-account-id": True,
                                         "output-credentials": True, "output-env-credentials": False})
         self.assertNotIn("env", step)
 
@@ -374,8 +385,8 @@ class ImageBucketWiringTests(unittest.TestCase):
         holders = [name for name, step in self.steps.items() if "steps.image-role" in str(step.get("env", "")) + str(step.get("run", "")) + str(step.get("with", ""))]
         self.assertEqual(holders, ["Fetch images"])
         self.assertEqual(self.steps["Fetch images"]["env"], {
-            "ODIM_IMAGE_BUCKET": "${{ vars.ODIM_IMAGE_BUCKET }}",
-            "AWS_REGION": "${{ vars.ODIM_AWS_REGION }}",
+            "ODIM_IMAGE_BUCKET": "${{ secrets.ODIM_IMAGE_BUCKET }}",
+            "AWS_REGION": "${{ secrets.ODIM_AWS_REGION }}",
             "AWS_ACCESS_KEY_ID": "${{ steps.image-role.outputs.aws-access-key-id }}",
             "AWS_SECRET_ACCESS_KEY": "${{ steps.image-role.outputs.aws-secret-access-key }}",
             "AWS_SESSION_TOKEN": "${{ steps.image-role.outputs.aws-session-token }}",

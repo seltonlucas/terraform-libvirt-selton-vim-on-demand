@@ -292,7 +292,7 @@ class FetchTests(unittest.TestCase):
             run()
         self.assertEqual(list(folder.iterdir()), [])
 
-    def test_a_setting_that_is_missing_or_malformed_names_the_variable_and_sends_nothing(self):
+    def test_a_setting_that_is_missing_or_malformed_names_the_secret_and_sends_nothing(self):
         cases = (("ODIM_IMAGE_BUCKET", None, "ODIM_IMAGE_BUCKET"), ("ODIM_IMAGE_BUCKET", "Bad_Bucket", "ODIM_IMAGE_BUCKET"), ("ODIM_IMAGE_BUCKET", "has.dots", "ODIM_IMAGE_BUCKET"),
                  ("ODIM_IMAGE_BUCKET", "a" * 64, "ODIM_IMAGE_BUCKET"), ("AWS_REGION", None, "ODIM_AWS_REGION"), ("AWS_REGION", "us_east_1", "ODIM_AWS_REGION"),
                  ("AWS_REGION", "../x", "ODIM_AWS_REGION"), ("AWS_ACCESS_KEY_ID", None, "ODIM_AWS_ROLE_ARN"), ("AWS_SECRET_ACCESS_KEY", "", "ODIM_AWS_ROLE_ARN"),
@@ -303,8 +303,16 @@ class FetchTests(unittest.TestCase):
                 with self.assertRaises(odim_images.FetchError) as caught:
                     run()
                 self.assertIn(variable, str(caught.exception))
+                self.assertIn("repository secrets", str(caught.exception))
                 assert_no_secret(self, str(caught.exception))
                 self.assertEqual((server.seen, list(folder.iterdir())), ([], []))
+
+    def test_a_stray_space_or_newline_around_the_bucket_or_the_region_is_ignored(self):
+        # A value pasted into the web form of a secret often carries one.
+        server, folder, run = self.fetch({"image-a.qcow2": PAYLOAD}, ODIM_IMAGE_BUCKET=BUCKET + "\n", AWS_REGION=" " + REGION + " \n")
+        self.assertEqual(run()["bytes"], len(PAYLOAD))
+        self.assertEqual(server.seen[0]["path"], "/%s/images/image-a.qcow2" % BUCKET)
+        self.assertTrue(server.seen[0]["signed_ok"], "the signature does not match the request")
 
     def test_only_a_loopback_http_endpoint_is_accepted_as_an_override(self):
         for endpoint in ("https://example.test", "http://example.test:9000", "http://127.0.0.1.example.test:9000", "http://127.0.0.1", "http://127.0.0.1:9000/x", "ftp://127.0.0.1:9000"):
@@ -399,12 +407,13 @@ class CLITests(unittest.TestCase):
                 self.assertEqual(json.loads((folder / "metrics" / "image-fetch.json").read_text())["status"], "failed")
                 self.assertEqual(server.seen, [])
 
-    def test_a_missing_bucket_setting_fails_the_step_with_the_variable_to_set(self):
+    def test_a_missing_bucket_setting_fails_the_step_with_the_secret_to_set(self):
         folder = temporary_folder(self)
         server = fake_bucket(self, {"image-a.qcow2": PAYLOAD})
         p = self.fetch(folder, server, self.inputs(), ODIM_IMAGE_BUCKET=None)
         self.assertNotEqual(p.returncode, 0)
         self.assertIn("ODIM_IMAGE_BUCKET", p.stderr)
+        self.assertIn("repository secrets", p.stderr)
         self.assertEqual(server.seen, [])
 
     def test_inputs_without_an_image_reference_make_the_fetch_a_recorded_no_op_that_needs_no_manifest_or_credentials(self):

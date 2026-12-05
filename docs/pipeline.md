@@ -134,7 +134,7 @@ With `core` set, P1 dispatches the core's workflow once the gate has passed. The
 | `Cluster authentication is required before provisioning` | Neither `CLUSTER_SSH_KEY` nor `CLUSTER_PASSWORD` is set. | Set one. |
 | `A dedicated <NAME> secret is required for automatic dispatch` | The token secret named in `cores.json` is missing. | Create it ([secrets](setup.md#secrets)). |
 | `Fetch images` fails on a checksum | The object in the bucket is not the pinned one, or the pin is wrong. | Upload the image under a new name and pin its digest ([image bucket](setup.md#image-bucket)). |
-| `Fetch images`: `the image bucket is not set up` | A repository variable is empty. The message names which. | Set it ([variables](setup.md#variables)). |
+| `Fetch images`: `the image bucket is not set up` | A repository secret is missing, empty or misspelled; a variable of the same name is not read. The message names which. | Set it ([secrets](setup.md#secrets)). |
 | `Fetch images`: `HTTP 403 AccessDenied` | The role may not read `images/<name>`, or no such object exists. | Check the role's permission and the object name. |
 | `Assume the image reader role`: `Not authorized to perform sts:AssumeRoleWithWebIdentity` | The run does not match the role's trust policy: repository, branch pattern or audience. A pull request run has another subject. | [Image bucket](setup.md#image-bucket). |
 | QEMU `Permission denied` on a volume | The AppArmor rule is missing. | [Host prerequisites](setup.md#host-prerequisites). |

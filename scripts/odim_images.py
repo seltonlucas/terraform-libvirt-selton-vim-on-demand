@@ -175,12 +175,12 @@ def fetch_image(url, directory, pinned, environ=None):
     if name not in pinned:
         raise FetchError(name + " has no digest in images.sha256")
     environ = os.environ if environ is None else environ
-    bucket, region = environ.get("ODIM_IMAGE_BUCKET", ""), environ.get("AWS_REGION", "")
+    bucket, region = environ.get("ODIM_IMAGE_BUCKET", "").strip(), environ.get("AWS_REGION", "").strip()
     credentials = tuple(environ.get(key, "") for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN"))
     missing = [label for label, found in (("ODIM_IMAGE_BUCKET", BUCKET.fullmatch(bucket)), ("ODIM_AWS_REGION", REGION.fullmatch(region)),
                                           ("ODIM_AWS_ROLE_ARN", all(credentials))) if not found]
     if missing:
-        raise FetchError("the image bucket is not set up, check the repository variables " + ", ".join(missing))
+        raise FetchError("the image bucket is not set up, check the repository secrets " + ", ".join(missing))
     endpoint = environ.get("AWS_ENDPOINT_URL_S3") or None
     if endpoint is not None and not ENDPOINT.fullmatch(endpoint):
         raise FetchError("unexpected S3 endpoint")

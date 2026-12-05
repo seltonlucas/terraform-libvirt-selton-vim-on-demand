@@ -64,6 +64,9 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    env:
+      # The `if` of the role step cannot read the secrets context, so the role ARN is copied here.
+      ODIM_AWS_ROLE_ARN: ${{ secrets.ODIM_AWS_ROLE_ARN }}
 
     steps:
       - name: Check out the repository
@@ -154,11 +157,11 @@ jobs:
 
       - name: Assume the image reader role
         id: image-role
-        if: vars.ODIM_AWS_ROLE_ARN != ''
+        if: env.ODIM_AWS_ROLE_ARN != ''
         uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
-          role-to-assume: ${{ vars.ODIM_AWS_ROLE_ARN }}
-          aws-region: ${{ vars.ODIM_AWS_REGION }}
+          role-to-assume: ${{ secrets.ODIM_AWS_ROLE_ARN }}
+          aws-region: ${{ secrets.ODIM_AWS_REGION }}
           mask-aws-account-id: true
           # The credentials are outputs of this step and reach only the next one, not the environment of the others.
           output-credentials: true
@@ -166,8 +169,8 @@ jobs:
 
       - name: Fetch images
         env:
-          ODIM_IMAGE_BUCKET: ${{ vars.ODIM_IMAGE_BUCKET }}
-          AWS_REGION: ${{ vars.ODIM_AWS_REGION }}
+          ODIM_IMAGE_BUCKET: ${{ secrets.ODIM_IMAGE_BUCKET }}
+          AWS_REGION: ${{ secrets.ODIM_AWS_REGION }}
           AWS_ACCESS_KEY_ID: ${{ steps.image-role.outputs.aws-access-key-id }}
           AWS_SECRET_ACCESS_KEY: ${{ steps.image-role.outputs.aws-secret-access-key }}
           AWS_SESSION_TOKEN: ${{ steps.image-role.outputs.aws-session-token }}

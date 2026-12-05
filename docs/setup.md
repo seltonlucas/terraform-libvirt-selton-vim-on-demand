@@ -44,6 +44,9 @@ Set them under Settings > Secrets and variables > Actions. Never paste a secret 
 | `CLUSTER_PASSWORD` | pipeline | Password of the cluster user, for images without key login. One of `CLUSTER_SSH_KEY` and `CLUSTER_PASSWORD` is required: the run fails before it provisions anything otherwise. |
 | `<CORE>_DISPATCH_TOKEN` | pipeline | With `core` only: a fine-grained token with Actions read and write on that core's repository. The name comes from `cores.json` (`token_secret`), for example `FREE5GC_DISPATCH_TOKEN`. |
 | `ODIM_KNOWN_HOSTS` | pipeline, cleanup | May be a variable instead; see below. |
+| `ODIM_IMAGE_BUCKET` | pipeline | Name of the image bucket ([image bucket](#image-bucket)). |
+| `ODIM_AWS_REGION` | pipeline | Region of the bucket, for example `us-east-1`. |
+| `ODIM_AWS_ROLE_ARN` | pipeline | ARN of the role the run assumes to read the bucket. Empty: the role is not assumed and `Fetch images` fails for an `image://` reference. |
 
 ## Variables
 
@@ -52,13 +55,10 @@ Set them under Settings > Secrets and variables > Actions. Never paste a secret 
 | `ODIM_LIBVIRT_TUNNEL` | `true` opens an SSH tunnel to the libvirt socket and routes node SSH through the libvirt host. Without it Terraform uses its default `qemu+ssh` URI. |
 | `ODIM_KNOWN_HOSTS` | Public host keys of the jump host and the libvirt host (`ssh-keyscan`, verified out of band). Set: host keys are checked. Empty: they are not, and the pipeline prints a warning. The cleanup workflow refuses to run without it. |
 | `ODIM_COPY_STATE` | `true` copies `terraform.tfstate` to the libvirt host with `scp`. Needs an account with a shell. Off by default. |
-| `ODIM_IMAGE_BUCKET` | Name of the image bucket ([image bucket](#image-bucket)). |
-| `ODIM_AWS_REGION` | Region of the bucket, for example `us-east-1`. |
-| `ODIM_AWS_ROLE_ARN` | ARN of the role the run assumes to read the bucket. Empty: the role is not assumed and `Fetch images` fails for an `image://` reference. |
 
 ## Image bucket
 
-Guest images live in a private S3 bucket under `images/`. The run reads them through an IAM role that it assumes with its GitHub OIDC token, so no AWS key is stored in GitHub.
+Guest images live in a private S3 bucket under `images/`. The run reads them through an IAM role that it assumes with its GitHub OIDC token, so no AWS key is stored in GitHub. The bucket name, region and role ARN are secrets, not variables: the logs of a public repository are public, and the ARN contains the AWS account id.
 
 | Part | Setting |
 |---|---|
