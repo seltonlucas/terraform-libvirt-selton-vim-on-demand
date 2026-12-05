@@ -61,6 +61,9 @@ jobs:
   provision:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
 
     steps:
       - name: Check out the repository
@@ -143,15 +146,31 @@ jobs:
         if: vars.ODIM_LIBVIRT_TUNNEL == 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/odim"
-          # libvirt socket and the image server (loopback only on the host), over the same SSH path.
+          # The libvirt socket, over the same SSH path.
           ssh -f -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 \
-            -L "$RUNNER_TEMP/odim/libvirt.sock:/run/libvirt/libvirt-sock" \
-            -L 127.0.0.1:18099:127.0.0.1:8099 qemu
+            -L "$RUNNER_TEMP/odim/libvirt.sock:/run/libvirt/libvirt-sock" qemu
           echo "ODIM_LIBVIRT_URI=qemu+unix:///system?socket=$RUNNER_TEMP/odim/libvirt.sock" >> "$GITHUB_ENV"
           echo "ODIM_SSH_VIA=qemu" >> "$GITHUB_ENV"
 
+      - name: Assume the image reader role
+        id: image-role
+        if: vars.ODIM_AWS_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.ODIM_AWS_ROLE_ARN }}
+          aws-region: ${{ vars.ODIM_AWS_REGION }}
+          mask-aws-account-id: true
+          # The credentials are outputs of this step and reach only the next one, not the environment of the others.
+          output-credentials: true
+          output-env-credentials: false
+
       - name: Fetch images
-        if: vars.ODIM_LIBVIRT_TUNNEL == 'true'
+        env:
+          ODIM_IMAGE_BUCKET: ${{ vars.ODIM_IMAGE_BUCKET }}
+          AWS_REGION: ${{ vars.ODIM_AWS_REGION }}
+          AWS_ACCESS_KEY_ID: ${{ steps.image-role.outputs.aws-access-key-id }}
+          AWS_SECRET_ACCESS_KEY: ${{ steps.image-role.outputs.aws-secret-access-key }}
+          AWS_SESSION_TOKEN: ${{ steps.image-role.outputs.aws-session-token }}
         run: python3 -m scripts.odim_ci --context "$RUNNER_TEMP/odim-context.json" fetch-images --report metrics/image-fetch.json
 
       - name: Initialize Terraform

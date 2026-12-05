@@ -13,10 +13,10 @@ python3 -m scripts.odim_experiment --profile clean --repeat 1 --results results.
 By hand: Actions > `ODIM VIM provisioning` > Run workflow, or a `repository_dispatch` of type `ondemand` with the same names under `client_payload`. Give the VMs as the HCL argument `terraform_variables`, or as a `config` object in the payload, never both. Nothing in the inputs is run as shell code.
 
 ```
-config={cp={img="http://127.0.0.1:18099/<image>.qcow2",nodes=["cp01"],pool="cp",libvirt_disk_path="/var/lib/libvirt/pool/cp",memory="6144",vcpus=4,cluster_user="packer",ssh_authorized_keys=["ssh-ed25519 AAAA... cluster"]}}
+config={cp={img="image://<image>.qcow2",nodes=["cp01"],pool="cp",libvirt_disk_path="/var/lib/libvirt/pool/cp",memory="6144",vcpus=4,cluster_user="packer",ssh_authorized_keys=["ssh-ed25519 AAAA... cluster"]}}
 ```
 
-`img` may be a loopback URL: the image server of the libvirt host, reached through the tunnel. `memory` is in MiB. The free5GC core needs `vcpus=4`; on 2 the network service never becomes ready.
+`img` may be `image://<image>.qcow2`: an image pinned in `images.sha256`, downloaded from the image bucket ([image bucket](setup.md#image-bucket)). Other locations are left to the provider. `memory` is in MiB. The free5GC core needs `vcpus=4`; on 2 the network service never becomes ready.
 
 ## Inputs
 
@@ -45,8 +45,9 @@ config={cp={img="http://127.0.0.1:18099/<image>.qcow2",nodes=["cp01"],pool="cp",
 | Install genisoimage and sshpass | The cloud-init ISOs need the first, password logins the second. |
 | Configure SSH | Writes the keys and the SSH config. Pins host keys when `ODIM_KNOWN_HOSTS` is set. |
 | Check handoff credentials before provisioning | Fails within seconds when no cluster credential, or no token for the chosen core, is present. |
-| Open libvirt tunnel | With `ODIM_LIBVIRT_TUNNEL`: forwards the libvirt socket and the image server to the runner. |
-| Fetch images | Downloads every loopback image URL, checks it against the served `.sha256` and times it (`metrics/image-fetch.json`). Terraform then uploads that local copy. A bad checksum, a missing checksum or a truncated download fails the run before anything is created. |
+| Open libvirt tunnel | With `ODIM_LIBVIRT_TUNNEL`: forwards the libvirt socket to the runner. |
+| Assume the image reader role | With `ODIM_AWS_ROLE_ARN`: trades the run's OIDC token for read access to the image bucket. Only `Fetch images` receives it. |
+| Fetch images | Downloads every `image://` reference from the bucket, checks it against the digest pinned in `images.sha256` and times it (`metrics/image-fetch.json`). Terraform then uploads that local copy. An unpinned name, a wrong digest or a truncated download fails the run before anything is created. |
 | Initialize Terraform | |
 | Plan Terraform | |
 | Apply Terraform | |
@@ -132,7 +133,10 @@ With `core` set, P1 dispatches the core's workflow once the gate has passed. The
 |---|---|---|
 | `Cluster authentication is required before provisioning` | Neither `CLUSTER_SSH_KEY` nor `CLUSTER_PASSWORD` is set. | Set one. |
 | `A dedicated <NAME> secret is required for automatic dispatch` | The token secret named in `cores.json` is missing. | Create it ([secrets](setup.md#secrets)). |
-| `Fetch images` fails on a checksum | The `.sha256` is missing or wrong, or the download was cut. | Copy the `.qcow2` and its `.sha256` to the image server again. |
+| `Fetch images` fails on a checksum | The object in the bucket is not the pinned one, or the pin is wrong. | Upload the image under a new name and pin its digest ([image bucket](setup.md#image-bucket)). |
+| `Fetch images`: `the image bucket is not set up` | A repository variable is empty. The message names which. | Set it ([variables](setup.md#variables)). |
+| `Fetch images`: `HTTP 403 AccessDenied` | The role may not read `images/<name>`, or no such object exists. | Check the role's permission and the object name. |
+| `Assume the image reader role`: `Not authorized to perform sts:AssumeRoleWithWebIdentity` | The run does not match the role's trust policy: repository, branch pattern or audience. A pull request run has another subject. | [Image bucket](setup.md#image-bucket). |
 | QEMU `Permission denied` on a volume | The AppArmor rule is missing. | [Host prerequisites](setup.md#host-prerequisites). |
 | The VM boots but never gets an address | The image has no `qemu-guest-agent`. | Use an image that has it. |
 | The gate exits 124 | See the `reason` table. | Read `metrics/vim-readiness.json`. |

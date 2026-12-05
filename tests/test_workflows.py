@@ -96,13 +96,12 @@ class WorkflowWiringTests(unittest.TestCase):
         self.assertIn("destroy", step)
         self.assertNotIn("terraform destroy", step)
 
-    def test_images_are_fetched_timed_and_verified_after_the_tunnel_and_before_terraform(self):
+    def test_images_are_fetched_timed_and_verified_before_terraform_with_or_without_the_tunnel(self):
         text = (ROOT / ".github/workflows/ondemand.yaml").read_text()
         step = text.split("name: Fetch images", 1)[1].split("      - name:", 1)[0]
-        self.assertIn("vars.ODIM_LIBVIRT_TUNNEL == 'true'", step)
+        self.assertNotIn("ODIM_LIBVIRT_TUNNEL", step, "an image:// reference is downloaded from the bucket, not through the tunnel")
         self.assertRegex(step, r"odim-context\.json\" fetch-images")
         self.assertIn("--report metrics/image-fetch.json", step)
-        self.assertLess(text.index("name: Open libvirt tunnel"), text.index("name: Fetch images"))
         self.assertLess(text.index("name: Fetch images"), text.index("name: Initialize Terraform"))
         self.assertIn("metrics/*.json", text.split("name: Upload the evidence", 1)[1].split("      - name:", 1)[0])
 
@@ -346,6 +345,54 @@ class CoreHandoffWiringTests(unittest.TestCase):
         self.assertIn("$ODIM_CORE_TOKEN_SECRET secret is required", check)
         self.assertNotIn("CORE_DISPATCH_TOKEN", self.text.replace("ODIM_CORE_TOKEN_SECRET", ""))
         self.assertNotIn("FREE5GC_DISPATCH_TOKEN", self.text)
+
+
+class ImageBucketWiringTests(unittest.TestCase):
+    """The images come from a private bucket that the run reads through a role, so no AWS key is stored in GitHub."""
+
+    def setUp(self):
+        self.document = load_workflow("ondemand.yaml")
+        self.job = self.document["jobs"]["provision"]
+        self.steps = {step["name"]: step for step in self.job["steps"]}
+
+    def test_the_job_may_ask_for_an_oidc_token_and_has_no_other_permission_beyond_reading_the_repository(self):
+        self.assertEqual(self.document["permissions"], {"contents": "read"})
+        self.assertEqual(self.job["permissions"], {"contents": "read", "id-token": "write"})
+
+    def test_the_job_has_no_environment_because_that_would_change_the_subject_of_the_token(self):
+        self.assertNotIn("environment", self.job)
+
+    def test_the_role_comes_from_a_commit_pinned_action_that_hands_the_credentials_over_as_outputs_only(self):
+        step = self.steps["Assume the image reader role"]
+        self.assertRegex(step["uses"], r"^aws-actions/configure-aws-credentials@[0-9a-f]{40}$")
+        self.assertEqual((step["id"], step["if"]), ("image-role", "vars.ODIM_AWS_ROLE_ARN != ''"))
+        self.assertEqual(step["with"], {"role-to-assume": "${{ vars.ODIM_AWS_ROLE_ARN }}", "aws-region": "${{ vars.ODIM_AWS_REGION }}", "mask-aws-account-id": True,
+                                        "output-credentials": True, "output-env-credentials": False})
+        self.assertNotIn("env", step)
+
+    def test_only_the_fetch_step_receives_the_credentials(self):
+        holders = [name for name, step in self.steps.items() if "steps.image-role" in str(step.get("env", "")) + str(step.get("run", "")) + str(step.get("with", ""))]
+        self.assertEqual(holders, ["Fetch images"])
+        self.assertEqual(self.steps["Fetch images"]["env"], {
+            "ODIM_IMAGE_BUCKET": "${{ vars.ODIM_IMAGE_BUCKET }}",
+            "AWS_REGION": "${{ vars.ODIM_AWS_REGION }}",
+            "AWS_ACCESS_KEY_ID": "${{ steps.image-role.outputs.aws-access-key-id }}",
+            "AWS_SECRET_ACCESS_KEY": "${{ steps.image-role.outputs.aws-secret-access-key }}",
+            "AWS_SESSION_TOKEN": "${{ steps.image-role.outputs.aws-session-token }}",
+        })
+
+    def test_the_role_is_assumed_right_before_the_fetch_and_after_the_cheap_checks(self):
+        names = [step["name"] for step in self.job["steps"]]
+        self.assertEqual(names.index("Fetch images"), names.index("Assume the image reader role") + 1)
+        self.assertLess(names.index("Check handoff credentials before provisioning"), names.index("Assume the image reader role"))
+        self.assertLess(names.index("Fetch images"), names.index("Initialize Terraform"))
+
+    def test_the_tunnel_forwards_only_the_libvirt_socket(self):
+        run = self.steps["Open libvirt tunnel"]["run"]
+        self.assertIn("/run/libvirt/libvirt-sock", run)
+        for gone in ("18099", "8099", "127.0.0.1"):
+            self.assertNotIn(gone, run)
+        self.assertNotIn("if", self.steps["Fetch images"])
 
 
 if __name__ == "__main__":
