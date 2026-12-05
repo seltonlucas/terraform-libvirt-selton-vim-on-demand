@@ -44,18 +44,31 @@ Set them under Settings > Secrets and variables > Actions. Never paste a secret 
 | `CLUSTER_PASSWORD` | pipeline | Password of the cluster user, for images without key login. One of `CLUSTER_SSH_KEY` and `CLUSTER_PASSWORD` is required: the run fails before it provisions anything otherwise. |
 | `<CORE>_DISPATCH_TOKEN` | pipeline | With `core` only: a fine-grained token with Actions read and write on that core's repository. The name comes from `cores.json` (`token_secret`), for example `FREE5GC_DISPATCH_TOKEN`. |
 | `ODIM_KNOWN_HOSTS` | pipeline, cleanup | May be a variable instead; see below. |
+| `ODIM_IMAGE_BUCKET` | pipeline | Name of the image bucket ([image bucket](#image-bucket)). |
+| `ODIM_AWS_REGION` | pipeline | Region of the bucket, for example `us-east-1`. |
+| `ODIM_AWS_ROLE_ARN` | pipeline | ARN of the role the run assumes to read the bucket. Empty: the role is not assumed and `Fetch images` fails for an `image://` reference. |
 
 ## Variables
 
 | Name | Effect |
 |---|---|
-| `ODIM_LIBVIRT_TUNNEL` | `true` opens an SSH tunnel to the libvirt socket and to the image server of the host (`127.0.0.1:18099` on the runner) and routes node SSH through the libvirt host. Without it Terraform uses its default `qemu+ssh` URI. |
+| `ODIM_LIBVIRT_TUNNEL` | `true` opens an SSH tunnel to the libvirt socket and routes node SSH through the libvirt host. Without it Terraform uses its default `qemu+ssh` URI. |
 | `ODIM_KNOWN_HOSTS` | Public host keys of the jump host and the libvirt host (`ssh-keyscan`, verified out of band). Set: host keys are checked. Empty: they are not, and the pipeline prints a warning. The cleanup workflow refuses to run without it. |
 | `ODIM_COPY_STATE` | `true` copies `terraform.tfstate` to the libvirt host with `scp`. Needs an account with a shell. Off by default. |
 
-## Image server
+## Image bucket
 
-The libvirt host serves guest images from a small read-only HTTP server on its loopback address (`127.0.0.1:8099`). It serves exact file names: `<name>.qcow2` and `<name>.qcow2.sha256`, the output of `sha256sum`. To add an image, copy both files into its directory and add a profile entry in `scripts/odim_profiles.py`.
+Guest images live in a private S3 bucket under `images/`. The run reads them through an IAM role that it assumes with its GitHub OIDC token, so no AWS key is stored in GitHub. The bucket name, region and role ARN are secrets, not variables: the logs of a public repository are public, and the ARN contains the AWS account id.
+
+| Part | Setting |
+|---|---|
+| Bucket | Block Public Access on, versioning, SSE-S3 encryption, a policy that denies plain HTTP, and a rule that aborts incomplete multipart uploads. |
+| Role trust | The provider `token.actions.githubusercontent.com`, audience `sts.amazonaws.com`, subject `repo:<owner>/<repo>:ref:refs/heads/*`. |
+| Role permission | `s3:GetObject` on `<bucket>/images/*`. Nothing else. |
+
+The job has no `environment:` and a pull request run cannot assume the role: both change the subject. Anyone who can push a branch to the repository can read the images.
+
+The bucket is not trusted on its own. `images.sha256` pins every image (`<sha256>  <name>.qcow2`, the output of `sha256sum`), and `Fetch images` deletes a download that does not hash to its pin. To add an image, upload it under a new name (never overwrite an object), add its line to `images.sha256` and its entry to `scripts/odim_profiles.py`.
 
 ## Preflight
 

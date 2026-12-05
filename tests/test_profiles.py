@@ -1,6 +1,6 @@
 import unittest
 
-from scripts import odim_profiles
+from scripts import odim_images, odim_profiles
 
 KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFxVmD25qafsI4+fDTedAZxFTQ95dAQ3aFtXN58O19xG odim-cluster"
 
@@ -12,12 +12,12 @@ class ProfileTests(unittest.TestCase):
     def test_clean_uses_the_base_image_and_provisions_the_guest(self):
         data = self.inputs("clean")
         self.assertEqual(data["provision_guest"], "true")
-        self.assertIn('img="http://127.0.0.1:18099/odim-jammy-20261109-qga.qcow2"', data["terraform_variables"])
+        self.assertIn('img="image://odim-jammy-20261109-qga.qcow2"', data["terraform_variables"])
 
     def test_prebuilt_uses_the_packer_image_and_does_not_provision(self):
         data = self.inputs("prebuilt")
         self.assertEqual(data["provision_guest"], "false")
-        self.assertIn('img="http://127.0.0.1:18099/odim-packer-focal-20261130.qcow2"', data["terraform_variables"])
+        self.assertIn('img="image://odim-packer-focal-20261130.qcow2"', data["terraform_variables"])
 
     def test_both_profiles_differ_only_in_image_and_provisioning(self):
         clean, prebuilt = self.inputs("clean"), self.inputs("prebuilt")
@@ -41,6 +41,21 @@ class ProfileTests(unittest.TestCase):
         for profile, kw in bad:
             with self.subTest(profile=profile, kw=kw), self.assertRaises(ValueError):
                 self.inputs(profile, **kw)
+
+    def test_every_profile_image_is_pinned_in_the_repository(self):
+        pinned = odim_images.load_manifest(odim_images.DEFAULT_MANIFEST)
+        for profile, chosen in odim_profiles.PROFILES.items():
+            with self.subTest(profile=profile):
+                self.assertIn(chosen["image"], pinned)
+
+    def test_the_inputs_name_the_image_by_reference_and_never_by_address(self):
+        for profile in odim_profiles.PROFILES:
+            with self.subTest(profile=profile):
+                self.assertNotIn("http", self.inputs(profile)["terraform_variables"])
+
+    def test_the_removed_image_port_is_refused(self):
+        with self.assertRaises(TypeError):
+            self.inputs("clean", image_port=18099)
 
     def test_public_key_injection_is_refused(self):
         for key in (KEY + '"],evil=["x', KEY + "\nssh-ed25519 AAAA", "ssh-rsa AAAA user", "", 'ssh-ed25519 AAAA"x', "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFxV comment with spaces"):

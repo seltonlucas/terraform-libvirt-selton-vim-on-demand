@@ -12,7 +12,8 @@ flowchart LR
     p2 --> osm["OSM"]
     osm --> ns["Network service"]
     cleanup["ODIM VM cleanup"] -->|"removes leftovers"| host
-    image["Packer image"] -->|"profile prebuilt"| host
+    image["Packer image"] -->|"upload"| bucket["Image bucket"]
+    bucket -->|"image://, digest checked"| p1
 ```
 
 ## Glossary
@@ -28,6 +29,7 @@ flowchart LR
 | Jump host | The SSH host the runner connects through. It only forwards to the libvirt host. |
 | Libvirt host | The KVM server that runs the VMs. |
 | Profile | An image and provisioning variant for experiments: `clean` or `prebuilt`. |
+| Image bucket | The private S3 bucket that holds the guest images. `images.sha256` pins their digests. |
 | Gate | The readiness check (SSH, API, nodes) that must pass before a handoff. |
 | Handoff | P1 dispatching the core's workflow after the gate. |
 
@@ -57,6 +59,7 @@ flowchart LR
 | `scripts/` | The tools the workflows call, run as `python3 -m scripts.<name>`. |
 | `provision/guest_provision.sh` | Installs microk8s and the free5GC prerequisites on a clean image. |
 | `cores.json` | The registry of cores. |
+| `images.sha256` | The pinned digests of the guest images. |
 | `main.tf`, `variables.tf`, `outputs.tf`, `providers.tf` | The Terraform root. |
 | `tests/` | The offline tests. |
 
