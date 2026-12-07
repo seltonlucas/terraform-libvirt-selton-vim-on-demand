@@ -295,6 +295,7 @@ def main(argv=None):
     parser.add_argument("--pubkey-file", default=str(Path.home() / ".ssh/id_ed25519_odim_cluster.pub"))
     parser.add_argument("--api-base", default="https://api.github.com")
     parser.add_argument("--results", required=True, help="a new JSON-lines file for the chain rows; the cleanup records go to a file beside it")
+    parser.add_argument("--check", action="store_true", help="read what the series needs (token, key, commits, parameter file), print it and stop before the first dispatch")
     args = parser.parse_args(argv)
     if not 1 <= args.repeat <= 30:
         parser.error("--repeat must be between 1 and 30")
@@ -306,6 +307,9 @@ def main(argv=None):
         first_commit = api.json("/repos/%s/commits/%s" % (args.p1_repo, args.ref))["sha"]
         second_commit, params_blob, config_b64 = fetch_params(api, args.p2_repo, args.core_ref or "main")
         say("P1 %s at %s; P2 %s at %s; %s blob %s; profile %s (%s)" % (args.p1_repo, first_commit[:12], args.p2_repo, second_commit[:12], PARAMS_PATH, params_blob[:12], args.profile, odim_profiles.PROFILES[args.profile]["image"]))
+        if args.check:
+            say("check passed; nothing was dispatched")
+            return 0
         return run_series(api, args, public_key, config_b64)
     except ex.ExperimentError as error:
         print("experiment stopped: %s" % error, file=sys.stderr)

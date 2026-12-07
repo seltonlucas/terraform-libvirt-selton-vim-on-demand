@@ -206,6 +206,15 @@ class ChainTests(Case):
         self.assertEqual(cleanup, {"group": "cp", "mode": "apply", "confirm": "cp"})
         self.assertEqual(lab.contents_refs, [("free5gc/free5gc/params.yaml", "ref=" + P2_SHA)])
 
+    def test_a_check_reads_what_the_series_needs_and_dispatches_nothing(self):
+        lab = self.lab()
+        code, out, err = self.run_main(lab, "--repeat", "20", "--check")
+        self.assertEqual((code, err, lab.posts), (0, "", []))
+        self.assertIn("P1 %s at %s; P2 %s at %s" % (P1, P1_SHA[:12], P2, P2_SHA[:12]), out)
+        self.assertIn("check passed; nothing was dispatched", out)
+        self.assertEqual(lab.contents_refs, [("free5gc/free5gc/params.yaml", "ref=" + P2_SHA)])
+        self.assertEqual(self.read(self.results), [])
+
     def test_a_branch_of_the_core_is_passed_on_and_its_parameters_are_read_there(self):
         lab = self.lab()
         self.assertEqual(self.run_main(lab, "--core-ref", "feature")[0], 0)
