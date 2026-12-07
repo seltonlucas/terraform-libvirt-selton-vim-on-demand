@@ -110,6 +110,29 @@ python3 -m scripts.odim_report results.jsonl --table table.tex --figure figure.s
 
 The report uses the successful runs that carry every timing. It prints, per phase, the mean and the 95 % confidence interval (Student's t) of each profile and the difference paired by block (`--compare FIRST SECOND`, default `prebuilt clean`). `--table` writes a `booktabs` tabular without caption (`--decimal-comma` writes `1{,}5`); `--figure` writes an SVG with the mean seconds of each phase and one dot per run. Include the SVG with the `svg` package or convert it, for example with `rsvg-convert -f pdf -o figure.pdf figure.svg`.
 
+## Chain series
+
+`scripts/odim_chain.py` measures the two pipelines as one chain. It dispatches `ODIM VIM provisioning` with `core=free5gc` (four vCPUs, `destroy_after` off), follows the handoff to the core's run, then runs `OSM teardown` (with `remove_catalogue`) and `ODIM VM cleanup`, so every chain starts with no VM, no network service and no descriptors.
+
+```bash
+python3 -m scripts.odim_chain --profile prebuilt --repeat 20 --results chain.jsonl
+python3 -m scripts.odim_chain_report chain.jsonl --table chain.tex
+```
+
+The results file must be new; the cleanup records go to `chain.housekeeping.jsonl`. The series stops at the first chain that fails or whose evidence does not match, and at the first cleanup that fails, so nothing starts on a lab that needs a look. The teardown and the cleanup run from `main`; `--ref` and `--core-ref` choose the branches of the chain.
+
+| Field | Meaning |
+|---|---|
+| `p1_job_s`, `p2_job_s`, `sum_jobs_s` | The duration of the P1 job, of the P2 job, and their sum. |
+| `wall_s` | From the creation of the P1 run to the end of the P2 job. It is shorter than the sum because P1 uploads its evidence while P2 starts. |
+| `ns_ready_wall_s` | From the creation of the P1 run to the end of `Monitor NS readiness`. |
+| `fetch_s`, `apply_s`, `provision_s`, `gate_s`, `p1_ready_s`, `handover_s` | The steps of P1; ready = fetch + apply + provision + gate. |
+| `p2_gate_s`, `p2_setup_s`, `p2_register_s`, `p2_create_s`, `p2_monitor_s` | The steps of P2; setup is the OSM token, the descriptors, the VIM and the kubeconfig. |
+| `p1_steps`, `p2_steps` | The seconds of every step, by name. |
+| `evidence` | `ok` when the handoff record, `ns-readiness.json` and `cluster-readiness.json` belong to this chain and are ready, and no run was repeated; otherwise the reason. |
+
+The total has its own interval, taken over the totals of the chains. NS ready is OSM's state together with the pods; it does not show that a UE registers or that traffic flows.
+
 ## Handoff
 
 With `core` set, P1 dispatches the core's workflow once the gate has passed. The evidence it sends must belong to the same experiment, run and attempt, hold three valid observations and be recent. The target is validated before the POST, and the run id in the response is read back to confirm branch, event and experiment. A POST is never retried.

@@ -1,0 +1,342 @@
+import base64
+import contextlib
+import datetime
+import http.server
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import tempfile
+import unittest
+from unittest import mock
+import zipfile
+
+from scripts import odim_chain as chain
+from tests import support
+
+TOKEN = "SYNTHETIC_TOKEN_VALUE"
+KEY = "ssh-ed25519 " + "A" * 68 + " test@host"
+PARAMS = b"vld:\n  - name: mgmtnet\n    vim-network-name: internal\n"
+P1, P2 = "owner/vim", "owner/core"
+P1_SHA, P2_SHA, BLOB = "a" * 40, "b" * 40, "c" * 40
+IMAGE = {"name": "odim-packer-focal-20261130.qcow2", "bytes": 3148939264, "mb_per_s": 52.5}
+# (name, start, end) in seconds after the chain was requested. P1 is ready after 616 s and hands over at 640; P2 starts at 645.
+P1_STEPS = [("Check out the repository", 4, 10), ("Fetch images", 20, 77), ("Apply Terraform", 80, 556), ("Provision the target node", 556, 556),
+            ("Wait for Kubernetes readiness", 556, 639), ("Hand over to the core", 640, 645), ("Upload the evidence", 645, 655), ("Destroy after the run", 656, 656)]
+P2_STEPS = [("Check out the repository", 650, 655), ("Wait for Kubernetes readiness", 660, 698), ("Get an OSM token", 698, 705), ("Onboard the Helm repository and descriptors", 705, 718),
+            ("Register the VIM", 718, 724), ("Get the kubeconfig", 724, 729), ("Register the cluster", 729, 794), ("Write the NS config", 794, 795),
+            ("Create the network service", 795, 802), ("Monitor NS readiness", 802, 1090), ("List deployment pods", 1090, 1096), ("Upload readiness evidence", 1096, 1100)]
+
+
+class Lab:
+    """A scripted GitHub: the two repositories, the pipelines and the workflows that clean up. Every run is complete when first read."""
+
+    def __init__(self, testcase, **options):
+        self.options = {"p1": "success", "p2": "success", "handoff": True, "teardown": "success", "cleanup": "success", "attempt": 1, "post_status": 204, "tamper": None}
+        self.options.update(options)
+        self.base = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
+        self.cursor = 0
+        self.runs = {P1: [], P2: []}
+        self.detail = {}
+        self.posts = []
+        self.contents_refs = []
+        self.authorizations = set()
+        self.ids = iter(range(9000, 10000))
+        self.server = support.serve_http(testcase, self._handler())
+        self.url = support.base_url(self.server)
+
+    def at(self, offset):
+        return (self.base + datetime.timedelta(seconds=self.cursor + offset)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def add(self, repo, name, created, began, ended, conclusion, steps, sha):
+        run_id = next(self.ids)
+        self.runs[repo].insert(0, {"id": run_id, "name": name, "event": "workflow_dispatch", "status": "completed", "conclusion": conclusion, "created_at": self.at(created),
+                                   "updated_at": self.at(ended), "head_branch": "main", "head_sha": sha, "run_attempt": self.options["attempt"]})
+        job_steps = [{"name": step, "status": "completed", "conclusion": "success", "number": number, "started_at": self.at(start), "completed_at": self.at(end)} for number, (step, start, end) in enumerate(steps, 1)]
+        self.detail[(repo, run_id)] = {"job": {"started_at": self.at(began), "completed_at": self.at(ended), "conclusion": conclusion, "steps": job_steps}, "files": None}
+        return run_id
+
+    def post(self, repo, workflow, ref, inputs):
+        self.posts.append((repo, workflow, ref, inputs))
+        if self.options["post_status"] != 204:
+            return self.options["post_status"]
+        if workflow == "ondemand.yaml":
+            self.chain(inputs["experiment_id"])
+        elif workflow == "teardown.yaml":
+            self.add(repo, "OSM teardown %s %s" % (inputs["mode"], inputs["cluster_name"]), 5, 8, 150, self.options["teardown"], [], P2_SHA)
+            self.cursor += 170
+        else:
+            self.add(repo, "ODIM-cleanup-%s-%s" % (inputs["group"], inputs["mode"]), 5, 8, 70, self.options["cleanup"], [], P1_SHA)
+            self.cursor += 90
+        return 204
+
+    def chain(self, experiment_id):
+        first = self.add(P1, "ODIM-VIM-" + experiment_id, 0, 4, 656, self.options["p1"], P1_STEPS, P1_SHA)
+        second = None
+        if self.options["p1"] == "success" and self.options["handoff"]:
+            second = self.add(P2, "ODIM-" + experiment_id, 645, 648, 1100, self.options["p2"], P2_STEPS, P2_SHA)
+        files1 = {"dispatch.json": {"status": "accepted", "read_back_verified": True, "workflow_run_id": second, "experiment_id": experiment_id}, "image-fetch.json": {"images": [IMAGE]}}
+        files2 = {"ns-readiness.json": {"status": "ready", "ready": True, "experiment_id": experiment_id, "upstream_run_id": str(first), "elapsed_s": 288.404},
+                  "cluster-readiness.json": {"status": "ready", "ready": True, "experiment_id": experiment_id, "upstream_run_id": str(first)}}
+        if self.options["tamper"]:
+            self.options["tamper"](files1, files2)
+        self.detail[(P1, first)]["files"] = files1
+        if second:
+            self.detail[(P2, second)]["files"] = files2
+        self.cursor += 1110 if second else 670
+
+    def _handler(self):
+        lab = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def reply(self, status, body=b""):
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def json(self, data):
+                self.reply(200, json.dumps(data).encode())
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"null")
+                lab.authorizations.add(self.headers.get("Authorization"))
+                match = re.fullmatch(r"/repos/([^/]+/[^/]+)/actions/workflows/([^/]+)/dispatches", self.path)
+                self.reply(lab.post(match.group(1), match.group(2), body["ref"], body["inputs"]))
+
+            def do_GET(self):
+                path, _, query = self.path.partition("?")
+                lab.authorizations.add(self.headers.get("Authorization"))
+                if match := re.fullmatch(r"/repos/([^/]+/[^/]+)/actions/runs", path):
+                    return self.json({"workflow_runs": lab.runs[match.group(1)]})
+                if match := re.fullmatch(r"/repos/([^/]+/[^/]+)/actions/runs/(\d+)", path):
+                    return self.json(next(run for run in lab.runs[match.group(1)] if run["id"] == int(match.group(2))))
+                if match := re.fullmatch(r"/repos/([^/]+/[^/]+)/actions/runs/(\d+)/jobs", path):
+                    return self.json({"jobs": [lab.detail[(match.group(1), int(match.group(2)))]["job"]]})
+                if match := re.fullmatch(r"/repos/([^/]+/[^/]+)/actions/runs/(\d+)/artifacts", path):
+                    run_id = int(match.group(2))
+                    files = lab.detail[(match.group(1), run_id)]["files"]
+                    return self.json({"artifacts": [{"name": "readiness-%d-1" % run_id, "archive_download_url": "%s/zip/%s/%d" % (lab.url, match.group(1), run_id)}] if files else []})
+                if match := re.fullmatch(r"/zip/([^/]+/[^/]+)/(\d+)", path):
+                    buffer = io.BytesIO()
+                    with zipfile.ZipFile(buffer, "w") as archive:
+                        for name, document in lab.detail[(match.group(1), int(match.group(2)))]["files"].items():
+                            archive.writestr(name, json.dumps(document))
+                    return self.reply(200, buffer.getvalue())
+                if match := re.fullmatch(r"/repos/([^/]+/[^/]+)/commits/(.+)", path):
+                    return self.json({"sha": P1_SHA if match.group(1) == P1 else P2_SHA})
+                if match := re.fullmatch(r"/repos/([^/]+/[^/]+)/contents/(.+)", path):
+                    lab.contents_refs.append((match.group(2), query))
+                    encoded = base64.encodebytes(PARAMS).decode()
+                    return self.json({"encoding": "base64", "content": encoded, "sha": BLOB})
+                self.reply(404)
+
+            def log_message(self, *args):
+                pass
+
+        return Handler
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.token = self.dir / "token.env"
+        self.token.write_text("GITHUB_ACTIONS_TOKEN=%s\n" % TOKEN)
+        os.chmod(self.token, 0o600)
+        self.key = self.dir / "key.pub"
+        self.key.write_text(KEY + "\n")
+        self.results = self.dir / "results.jsonl"
+        sleeper = mock.patch("time.sleep")
+        sleeper.start()
+        self.addCleanup(sleeper.stop)
+
+    def lab(self, **options):
+        return Lab(self, **options)
+
+    def run_main(self, lab, *extra):
+        argv = ["--api-base", lab.url, "--token-file", str(self.token), "--pubkey-file", str(self.key), "--p1-repo", P1, "--p2-repo", P2, "--results", str(self.results)] + list(extra)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = chain.main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def read(self, path):
+        path = Path(path)
+        return [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
+
+    def housekeeping_path(self):
+        return self.results.with_suffix(".housekeeping.jsonl")
+
+
+class ChainTests(Case):
+    def test_one_chain_gives_every_time_and_is_cleaned_up(self):
+        lab = self.lab()
+        code, out, err = self.run_main(lab)
+        self.assertEqual((code, err), (0, ""))
+        (row,) = self.read(self.results)
+        expected = {"profile": "prebuilt", "conclusion": "success", "evidence": "ok", "block": 1, "p1_sha": P1_SHA, "p2_sha": P2_SHA, "p1_attempt": 1, "p2_attempt": 1,
+                    "image": IMAGE["name"], "image_bytes": IMAGE["bytes"], "fetch_mb_per_s": 52.5,
+                    "fetch_s": 57, "apply_s": 476, "provision_s": 0, "gate_s": 83, "p1_ready_s": 616, "handover_s": 5, "p1_job_s": 652,
+                    "p2_gate_s": 38, "p2_setup_s": 31, "p2_register_s": 65, "p2_create_s": 8, "p2_monitor_s": 288, "p2_job_s": 452, "ns_elapsed_s": 288.4,
+                    "sum_jobs_s": 1104, "wall_s": 1100, "ns_ready_wall_s": 1090}
+        for key, value in expected.items():
+            self.assertEqual(row[key], value, key)
+        self.assertEqual(row["p2_steps"]["Monitor NS readiness"], 288)
+        self.assertEqual(row["p1_steps"]["Fetch images"], 57)
+        self.assertRegex(row["experiment_id"], r"^chain-prebuilt-\d{8}t\d{6}-1$")
+        (record,) = self.read(self.housekeeping_path())
+        self.assertEqual((record["teardown_conclusion"], record["cleanup_conclusion"], record.get("failed")), ("success", "success", None))
+        self.assertEqual((record["teardown_s"], record["cleanup_s"]), (150 - 5, 70 - 5))
+        self.assertIn("1104", out)
+
+    def test_what_is_dispatched_where(self):
+        lab = self.lab()
+        self.assertEqual(self.run_main(lab)[0], 0)
+        self.assertEqual([(repo, workflow, ref) for repo, workflow, ref, _ in lab.posts], [(P1, "ondemand.yaml", "main"), (P2, "teardown.yaml", "main"), (P1, "cleanup.yaml", "main")])
+        chain_inputs, teardown, cleanup = (inputs for *_, inputs in lab.posts)
+        self.assertEqual(chain_inputs["core"], "free5gc")
+        self.assertEqual(base64.b64decode(chain_inputs["config_base64"]), PARAMS)
+        self.assertEqual((chain_inputs["destroy_after"], chain_inputs["provision_guest"], chain_inputs["cluster_name"]), ("false", "false", "cp"))
+        self.assertIn("vcpus=4", chain_inputs["terraform_variables"])
+        self.assertNotIn("core_ref", chain_inputs)
+        self.assertEqual(teardown, {"mode": "apply", "cluster_name": "cp", "confirm": "cp", "remove_catalogue": "true", "wait_seconds": "300"})
+        self.assertEqual(cleanup, {"group": "cp", "mode": "apply", "confirm": "cp"})
+        self.assertEqual(lab.contents_refs, [("free5gc/free5gc/params.yaml", "ref=" + P2_SHA)])
+
+    def test_a_branch_of_the_core_is_passed_on_and_its_parameters_are_read_there(self):
+        lab = self.lab()
+        self.assertEqual(self.run_main(lab, "--core-ref", "feature")[0], 0)
+        self.assertEqual(lab.posts[0][3]["core_ref"], "feature")
+
+    def test_the_clean_profile_provisions_the_guest(self):
+        lab = self.lab()
+        self.assertEqual(self.run_main(lab, "--profile", "clean")[0], 0)
+        self.assertEqual(lab.posts[0][3]["provision_guest"], "true")
+
+    def test_two_chains_are_cleaned_up_one_after_the_other(self):
+        lab = self.lab()
+        code, out, err = self.run_main(lab, "--repeat", "2")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual([workflow for _, workflow, _, _ in lab.posts], ["ondemand.yaml", "teardown.yaml", "cleanup.yaml"] * 2)
+        rows = self.read(self.results)
+        self.assertEqual([row["block"] for row in rows], [1, 2])
+        self.assertEqual(len({row["experiment_id"] for row in rows}), 2)
+        self.assertEqual(len({row["series"] for row in rows}), 1)
+        self.assertEqual(len(self.read(self.housekeeping_path())), 2)
+
+    def test_a_failed_p1_stops_the_series_and_leaves_the_lab_alone(self):
+        lab = self.lab(p1="failure")
+        code, out, err = self.run_main(lab, "--repeat", "3")
+        self.assertEqual(code, 1)
+        (row,) = self.read(self.results)
+        self.assertEqual((row["conclusion"], row["evidence"], row["p2_run_id"]), ("p1_failure", "n/a", None))
+        self.assertEqual([workflow for _, workflow, _, _ in lab.posts], ["ondemand.yaml"])
+        self.assertEqual(self.read(self.housekeeping_path()), [])
+        self.assertIn("stopping", err)
+
+    def test_a_handoff_that_never_appears_stops_the_series(self):
+        lab = self.lab(handoff=False)
+        code, out, err = self.run_main(lab, "--repeat", "2")
+        self.assertEqual(code, 1)
+        (row,) = self.read(self.results)
+        self.assertEqual(row["conclusion"], "no_handoff")
+        self.assertEqual(len(lab.posts), 1)
+
+    def test_a_failed_p2_stops_the_series_without_cleaning(self):
+        lab = self.lab(p2="failure")
+        code, out, err = self.run_main(lab, "--repeat", "2")
+        self.assertEqual(code, 1)
+        (row,) = self.read(self.results)
+        self.assertEqual(row["conclusion"], "p2_failure")
+        self.assertEqual(len(lab.posts), 1)
+
+    def test_evidence_of_another_chain_stops_the_series(self):
+        def tamper(files1, files2):
+            files2["ns-readiness.json"]["experiment_id"] = "chain-prebuilt-other"
+        lab = self.lab(tamper=tamper)
+        code, out, err = self.run_main(lab, "--repeat", "2")
+        self.assertEqual(code, 1)
+        (row,) = self.read(self.results)
+        self.assertEqual(row["conclusion"], "success")
+        self.assertIn("ns-readiness.json is not a ready report of this chain", row["evidence"])
+        self.assertEqual(len(lab.posts), 1)
+
+    def test_a_handoff_record_that_names_another_run_is_not_accepted(self):
+        def tamper(files1, files2):
+            files1["dispatch.json"]["workflow_run_id"] = 1
+        lab = self.lab(tamper=tamper)
+        self.assertEqual(self.run_main(lab)[0], 1)
+        self.assertIn("handoff record", self.read(self.results)[0]["evidence"])
+
+    def test_missing_evidence_is_not_taken_for_ready(self):
+        def tamper(files1, files2):
+            del files2["cluster-readiness.json"]
+        lab = self.lab(tamper=tamper)
+        self.assertEqual(self.run_main(lab)[0], 1)
+        self.assertEqual(self.read(self.results)[0]["evidence"], "cluster-readiness.json could not be read")
+
+    def test_a_run_that_was_run_again_is_not_accepted(self):
+        lab = self.lab(attempt=2)
+        self.assertEqual(self.run_main(lab)[0], 1)
+        self.assertIn("re-run", self.read(self.results)[0]["evidence"])
+
+    def test_a_failed_teardown_keeps_the_row_and_stops_before_the_cleanup(self):
+        lab = self.lab(teardown="failure")
+        code, out, err = self.run_main(lab, "--repeat", "2")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(self.read(self.results)), 1)
+        (record,) = self.read(self.housekeeping_path())
+        self.assertEqual((record["failed"], record["teardown_conclusion"], "cleanup_run_id" in record), ("teardown", "failure", False))
+        self.assertEqual([workflow for _, workflow, _, _ in lab.posts], ["ondemand.yaml", "teardown.yaml"])
+
+    def test_a_failed_cleanup_stops_the_series(self):
+        lab = self.lab(cleanup="failure")
+        self.assertEqual(self.run_main(lab, "--repeat", "2")[0], 1)
+        self.assertEqual(self.read(self.housekeeping_path())[0]["failed"], "cleanup")
+        self.assertEqual(len(lab.posts), 3)
+
+    def test_a_dispatch_that_fails_is_not_repeated(self):
+        lab = self.lab(post_status=500)
+        code, out, err = self.run_main(lab)
+        self.assertEqual(code, 2)
+        self.assertEqual(len(lab.posts), 1)
+        self.assertEqual(self.read(self.results), [])
+
+    def test_rows_already_in_the_file_stop_the_series_before_anything_starts(self):
+        self.results.write_text('{"old": true}\n')
+        lab = self.lab()
+        code, out, err = self.run_main(lab)
+        self.assertEqual(code, 2)
+        self.assertIn("already has rows", err)
+        self.assertEqual(lab.posts, [])
+
+    def test_the_token_is_sent_to_the_api_and_written_nowhere(self):
+        lab = self.lab()
+        code, out, err = self.run_main(lab)
+        self.assertEqual(lab.authorizations, {"Bearer " + TOKEN})
+        for text in (out, err, self.results.read_text(), self.housekeeping_path().read_text()):
+            self.assertNotIn(TOKEN, text)
+
+
+class PartsTests(unittest.TestCase):
+    JOB = {"steps": [{"name": "a", "seconds": 3}, {"name": "b", "seconds": None}, {"name": "c", "seconds": 4}]}
+
+    def test_a_phase_adds_its_steps(self):
+        self.assertEqual(chain.phase_seconds(self.JOB, ("a", "c")), 7)
+
+    def test_a_phase_with_a_step_that_is_missing_or_unread_is_unknown_not_zero(self):
+        self.assertIsNone(chain.phase_seconds(self.JOB, ("a", "b")))
+        self.assertIsNone(chain.phase_seconds(self.JOB, ("a", "zzz")))
+        self.assertIsNone(chain.phase_seconds(None, ("a",)))
+
+    def test_the_table_has_a_dash_for_what_was_not_read(self):
+        text = chain.format_table([{"block": 1, "conclusion": "success", "p1_run_id": 5, "fetch_s": None}])
+        self.assertIn("-", text.splitlines()[1])
+        self.assertEqual(text.splitlines()[0].split()[0], "block")
+
+
+if __name__ == "__main__":
+    unittest.main()
