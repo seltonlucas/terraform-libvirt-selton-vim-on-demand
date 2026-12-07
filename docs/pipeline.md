@@ -119,7 +119,7 @@ python3 -m scripts.odim_chain --profile prebuilt --repeat 20 --results chain.jso
 python3 -m scripts.odim_chain_report chain.jsonl --table chain.tex
 ```
 
-The results file must be new; the cleanup records go to `chain.housekeeping.jsonl`. `--check` reads the token, the key, the commits and the parameter file, prints them and stops before the first dispatch. The series stops at the first chain that fails or whose evidence does not match, and at the first cleanup that fails, so nothing starts on a lab that needs a look. The teardown and the cleanup run from `main`; `--ref` and `--core-ref` choose the branches of the chain.
+The results file must be new; the cleanup records go to `chain.housekeeping.jsonl`. `--check` reads the token, the key, the commits and the parameter file, prints them and stops before the first dispatch. The series stops at the first chain that fails or whose evidence does not match, and at the first teardown or cleanup that fails twice (a failed one is dispatched once more and both runs stay in the record), so nothing starts on a lab that needs a look. After emptying the lab by hand, `--resume --recovered` continues in the same files with the next block number and the same series stamp; `--resume` alone continues a series whose last cleanup finished. The teardown and the cleanup run from `main`; `--ref` and `--core-ref` choose the branches of the chain.
 
 | Field | Meaning |
 |---|---|

@@ -4,7 +4,8 @@ One chain is the workflow ``ODIM VIM provisioning`` with ``core=free5gc``: it bu
 ``Deploy functions``, which deploys free5GC through OSM. A row keeps the job and step times of both runs, the wall
 clock between them and a check of the evidence the two pipelines upload. ``OSM teardown`` (catalogue included) and
 ``ODIM VM cleanup`` follow every chain, so each one starts with no VM, no network service, no VIM account and no
-descriptors. The series stops at the first chain or cleanup that does not succeed, because the lab may need a look.
+descriptors. A teardown or cleanup that does not succeed is tried once more. The series stops at the first chain that does not
+succeed, or at a cleanup that fails twice, because the lab may need a look; ``--resume`` continues it in the same files.
 The rows hold only what GitHub reports about the runs and what the pipelines upload; no token is written anywhere.
 """
 import argparse
@@ -35,6 +36,8 @@ P2_PHASES = (
     ("monitor", (NS_STEP,)),
 )
 P1_TIMEOUT_S, P2_TIMEOUT_S, HOUSEKEEPING_TIMEOUT_S = 7200, 4800, 3600
+# A teardown or a cleanup that does not succeed is run once more (the OSM API answers late now and then); a chain itself is never run again.
+HOUSEKEEPING_TRIES = 2
 # P2's run is created by P1's handover step, so it exists when P1 ends; this only covers a slow listing.
 HANDOFF_ATTEMPTS, HANDOFF_DELAY_S = 24, 5
 RUNS = "/repos/%s/actions/runs?event=workflow_dispatch&per_page=30"
@@ -214,21 +217,32 @@ def housekeeping(api, p1_repo, p2_repo, experiment_id):
     """Remove what the chain left: the NS, the cluster registration, the VIM account and the descriptors in OSM, then the VM.
 
     Both workflows fail when something they planned to remove is still there, so a success means the lab is empty again.
-    Returns one record; ``failed`` names the step that did not succeed, and the later step is not started.
+    A step that does not succeed is run once more, because the OSM API answers late now and then (curl exit 28) and a second run only
+    removes what is left; every run of the step stays in the record under ``<step>_tries``. ``failed`` names the step that did not
+    succeed in the end, and the later step is not started.
     """
     record = {"experiment_id": experiment_id}
     steps = (("teardown", p2_repo, "teardown.yaml", "OSM teardown apply " + GROUP, {"mode": "apply", "cluster_name": GROUP, "confirm": GROUP, "remove_catalogue": "true", "wait_seconds": "300"}),
              ("cleanup", p1_repo, "cleanup.yaml", "ODIM-cleanup-%s-apply" % GROUP, {"group": GROUP, "mode": "apply", "confirm": GROUP}))
     for label, repo, workflow, name, inputs in steps:
-        known = run_ids(api, repo)
-        started = ex.now_utc()
-        dispatch_workflow(api, repo, workflow, "main", inputs)
-        run_id = find_named_run(api, repo, name, started, known)
-        if run_id is None:
-            raise ex.ExperimentError("the %s run did not appear" % label)
-        say("%s run %d dispatched" % (label, run_id))
-        final = ex.wait(api, repo, run_id, timeout=HOUSEKEEPING_TIMEOUT_S)
+        tries = []
+        for attempt in range(HOUSEKEEPING_TRIES):
+            known = run_ids(api, repo)
+            started = ex.now_utc()
+            dispatch_workflow(api, repo, workflow, "main", inputs)
+            run_id = find_named_run(api, repo, name, started, known)
+            if run_id is None:
+                raise ex.ExperimentError("the %s run did not appear" % label)
+            say("%s run %d dispatched%s" % (label, run_id, " (second try)" if attempt else ""))
+            final = ex.wait(api, repo, run_id, timeout=HOUSEKEEPING_TIMEOUT_S)
+            tries.append((run_id, final))
+            if final["conclusion"] == "success":
+                break
+            say("%s run %d ended %s" % (label, run_id, final["conclusion"]), sys.stderr)
+        run_id, final = tries[-1]
         record.update({label + "_run_id": run_id, label + "_conclusion": final["conclusion"], label + "_s": _between(final.get("created_at"), final.get("updated_at"))})
+        if len(tries) > 1:
+            record[label + "_tries"] = [{"run_id": found, "conclusion": done["conclusion"]} for found, done in tries]
         if final["conclusion"] != "success":
             record["failed"] = label
             break
@@ -259,13 +273,49 @@ def append(path, record):
         stream.write(json.dumps(record) + "\n")
 
 
-def run_series(api, args, public_key, config_b64):
-    series = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+def read_records(path):
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise ex.ExperimentError("cannot read %s: %s" % (path, getattr(error, "strerror", None) or error)) from error
+    records = []
+    for number, line in enumerate(text.splitlines(), 1):
+        if line.strip():
+            try:
+                records.append(json.loads(line))
+            except ValueError:
+                raise ex.ExperimentError("%s line %d is not valid JSON" % (path, number)) from None
+    return records
+
+
+def resume_point(results_path, housekeeping_path, recovered):
+    """The number of the next chain of a stopped series. It refuses what a resume cannot stand on: no rows, a last chain that did not
+    succeed (a decision for the author), and a last cleanup that did not finish unless the lab was emptied by hand and --recovered says so.
+    Returns the number of the next chain and the series stamp the new rows must carry."""
+    rows, records = read_records(results_path), read_records(housekeeping_path)
+    if not rows:
+        raise ex.ExperimentError("%s has no rows: there is nothing to resume" % results_path)
+    if [row.get("block") for row in rows] != list(range(1, len(rows) + 1)):
+        raise ex.ExperimentError("the blocks in %s are not 1 to %d in order" % (results_path, len(rows)))
+    last = rows[-1]
+    if last.get("conclusion") != "success" or last.get("evidence") != "ok":
+        raise ex.ExperimentError("chain %d is %s with evidence %s: decide what to do with it before resuming" % (last["block"], last.get("conclusion"), last.get("evidence")))
+    mine = [record for record in records if record.get("block") == last["block"]]
+    unfinished = not mine or bool(mine[-1].get("failed"))
+    if unfinished and not recovered:
+        raise ex.ExperimentError("the cleanup of chain %d did not finish: empty the lab, check it, then add --recovered" % last["block"])
+    if recovered and not unfinished:
+        raise ex.ExperimentError("--recovered is only for a series whose last cleanup did not finish")
+    return last["block"] + 1, last.get("series")
+
+
+def run_series(api, args, public_key, config_b64, first=1, series=None):
+    series = series or datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     housekeeping_path = str(Path(args.results).with_suffix(".housekeeping.jsonl"))
     rows = []
     try:
-        for number in range(1, args.repeat + 1):
-            say("chain %d of %d" % (number, args.repeat))
+        for number in range(first, first + args.repeat):
+            say("chain %d of %d" % (number, first + args.repeat - 1))
             row = dict(run_chain(api, args.p1_repo, args.p2_repo, args.ref, args.profile, public_key, config_b64, args.core_ref, number), series=series, block=number)
             rows.append(row)
             append(args.results, row)
@@ -296,21 +346,32 @@ def main(argv=None):
     parser.add_argument("--api-base", default="https://api.github.com")
     parser.add_argument("--results", required=True, help="a new JSON-lines file for the chain rows; the cleanup records go to a file beside it")
     parser.add_argument("--check", action="store_true", help="read what the series needs (token, key, commits, parameter file), print it and stop before the first dispatch")
+    parser.add_argument("--resume", action="store_true", help="continue a stopped series: --results and the cleanup file beside it must exist; the new chains are appended and numbered after the last one")
+    parser.add_argument("--recovered", action="store_true", help="with --resume: the cleanup of the last chain did not finish and the lab was emptied by hand and checked")
     args = parser.parse_args(argv)
     if not 1 <= args.repeat <= 30:
-        parser.error("--repeat must be between 1 and 30")
+        parser.error("--repeat must be between 1 and 30 (the chains of this invocation)")
+    if args.recovered and not args.resume:
+        parser.error("--recovered goes with --resume")
     try:
         api = ex.Api(args.api_base, ex.read_token(args.token_file))
         public_key = ex.read_public_key(args.pubkey_file)
-        check_new_file(args.results)
-        check_new_file(str(Path(args.results).with_suffix(".housekeeping.jsonl")))
+        housekeeping_path = str(Path(args.results).with_suffix(".housekeeping.jsonl"))
+        first, series = 1, None
+        if args.resume:
+            first, series = resume_point(args.results, housekeeping_path, args.recovered)
+        else:
+            check_new_file(args.results)
+            check_new_file(housekeeping_path)
         first_commit = api.json("/repos/%s/commits/%s" % (args.p1_repo, args.ref))["sha"]
         second_commit, params_blob, config_b64 = fetch_params(api, args.p2_repo, args.core_ref or "main")
         say("P1 %s at %s; P2 %s at %s; %s blob %s; profile %s (%s)" % (args.p1_repo, first_commit[:12], args.p2_repo, second_commit[:12], PARAMS_PATH, params_blob[:12], args.profile, odim_profiles.PROFILES[args.profile]["image"]))
+        if args.resume:
+            say("resuming the series %s at chain %d" % (series, first))
         if args.check:
             say("check passed; nothing was dispatched")
             return 0
-        return run_series(api, args, public_key, config_b64)
+        return run_series(api, args, public_key, config_b64, first, series)
     except ex.ExperimentError as error:
         print("experiment stopped: %s" % error, file=sys.stderr)
         return 2

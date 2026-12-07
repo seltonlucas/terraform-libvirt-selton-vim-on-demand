@@ -44,8 +44,17 @@ class Lab:
         self.contents_refs = []
         self.authorizations = set()
         self.ids = iter(range(9000, 10000))
+        self.calls = {}
         self.server = support.serve_http(testcase, self._handler())
         self.url = support.base_url(self.server)
+
+    def outcome(self, key):
+        """The conclusion of the next run of a workflow: a string, or a list with one conclusion per run (the last one repeats)."""
+        value = self.options[key]
+        if isinstance(value, str):
+            return value
+        self.calls[key] = self.calls.get(key, 0) + 1
+        return value[min(self.calls[key], len(value)) - 1]
 
     def at(self, offset):
         return (self.base + datetime.timedelta(seconds=self.cursor + offset)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -65,10 +74,10 @@ class Lab:
         if workflow == "ondemand.yaml":
             self.chain(inputs["experiment_id"])
         elif workflow == "teardown.yaml":
-            self.add(repo, "OSM teardown %s %s" % (inputs["mode"], inputs["cluster_name"]), 5, 8, 150, self.options["teardown"], [], P2_SHA)
+            self.add(repo, "OSM teardown %s %s" % (inputs["mode"], inputs["cluster_name"]), 5, 8, 150, self.outcome("teardown"), [], P2_SHA)
             self.cursor += 170
         else:
-            self.add(repo, "ODIM-cleanup-%s-%s" % (inputs["group"], inputs["mode"]), 5, 8, 70, self.options["cleanup"], [], P1_SHA)
+            self.add(repo, "ODIM-cleanup-%s-%s" % (inputs["group"], inputs["mode"]), 5, 8, 70, self.outcome("cleanup"), [], P1_SHA)
             self.cursor += 90
         return 204
 
@@ -292,20 +301,42 @@ class ChainTests(Case):
         self.assertEqual(self.run_main(lab)[0], 1)
         self.assertIn("re-run", self.read(self.results)[0]["evidence"])
 
-    def test_a_failed_teardown_keeps_the_row_and_stops_before_the_cleanup(self):
+    def test_a_failed_teardown_is_run_once_more_then_keeps_the_row_and_stops_before_the_cleanup(self):
         lab = self.lab(teardown="failure")
         code, out, err = self.run_main(lab, "--repeat", "2")
         self.assertEqual(code, 1)
         self.assertEqual(len(self.read(self.results)), 1)
         (record,) = self.read(self.housekeeping_path())
         self.assertEqual((record["failed"], record["teardown_conclusion"], "cleanup_run_id" in record), ("teardown", "failure", False))
-        self.assertEqual([workflow for _, workflow, _, _ in lab.posts], ["ondemand.yaml", "teardown.yaml"])
+        self.assertEqual([entry["conclusion"] for entry in record["teardown_tries"]], ["failure", "failure"])
+        self.assertEqual([workflow for _, workflow, _, _ in lab.posts], ["ondemand.yaml", "teardown.yaml", "teardown.yaml"])
 
-    def test_a_failed_cleanup_stops_the_series(self):
+    def test_a_teardown_that_fails_once_is_run_again_and_the_series_goes_on(self):
+        lab = self.lab(teardown=["failure", "success"])
+        code, out, err = self.run_main(lab, "--repeat", "2")
+        self.assertEqual(code, 0)
+        self.assertEqual([workflow for _, workflow, _, _ in lab.posts], ["ondemand.yaml", "teardown.yaml", "teardown.yaml", "cleanup.yaml", "ondemand.yaml", "teardown.yaml", "cleanup.yaml"])
+        first, second = self.read(self.housekeeping_path())
+        self.assertEqual((first["teardown_conclusion"], first.get("failed")), ("success", None))
+        self.assertEqual([entry["conclusion"] for entry in first["teardown_tries"]], ["failure", "success"])
+        self.assertEqual(first["teardown_tries"][-1]["run_id"], first["teardown_run_id"])
+        self.assertNotEqual(first["teardown_tries"][0]["run_id"], first["teardown_run_id"])
+        self.assertNotIn("teardown_tries", second)
+        self.assertEqual(lab.posts[1][3], lab.posts[2][3])
+
+    def test_a_cleanup_that_fails_once_is_run_again(self):
+        lab = self.lab(cleanup=["failure", "success"])
+        self.assertEqual(self.run_main(lab)[0], 0)
+        (record,) = self.read(self.housekeeping_path())
+        self.assertEqual((record["cleanup_conclusion"], record.get("failed"), len(record["cleanup_tries"])), ("success", None, 2))
+        self.assertEqual([workflow for _, workflow, _, _ in lab.posts], ["ondemand.yaml", "teardown.yaml", "cleanup.yaml", "cleanup.yaml"])
+
+    def test_a_cleanup_that_fails_twice_stops_the_series(self):
         lab = self.lab(cleanup="failure")
         self.assertEqual(self.run_main(lab, "--repeat", "2")[0], 1)
-        self.assertEqual(self.read(self.housekeeping_path())[0]["failed"], "cleanup")
-        self.assertEqual(len(lab.posts), 3)
+        (record,) = self.read(self.housekeeping_path())
+        self.assertEqual((record["failed"], len(record["cleanup_tries"])), ("cleanup", 2))
+        self.assertEqual([workflow for _, workflow, _, _ in lab.posts], ["ondemand.yaml", "teardown.yaml", "cleanup.yaml", "cleanup.yaml"])
 
     def test_a_dispatch_that_fails_is_not_repeated(self):
         lab = self.lab(post_status=500)
@@ -328,6 +359,79 @@ class ChainTests(Case):
         self.assertEqual(lab.authorizations, {"Bearer " + TOKEN})
         for text in (out, err, self.results.read_text(), self.housekeeping_path().read_text()):
             self.assertNotIn(TOKEN, text)
+
+
+class ResumeTests(Case):
+    def stopped_series(self):
+        """Two chains whose second teardown fails twice: the state a series is left in when the lab needs a hand."""
+        lab = self.lab(teardown=["success", "failure"])
+        self.assertEqual(self.run_main(lab, "--repeat", "2")[0], 1)
+        return lab
+
+    def test_a_stopped_series_continues_in_the_same_files_once_the_lab_is_recovered(self):
+        self.stopped_series()
+        lab = self.lab()
+        code, out, err = self.run_main(lab, "--resume", "--recovered", "--repeat", "2")
+        self.assertEqual((code, err), (0, ""))
+        rows = self.read(self.results)
+        self.assertEqual([row["block"] for row in rows], [1, 2, 3, 4])
+        self.assertEqual(len({row["series"] for row in rows}), 1)
+        self.assertEqual(len({row["experiment_id"] for row in rows}), 4)
+        self.assertRegex(rows[2]["experiment_id"], r"-3$")
+        records = self.read(self.housekeeping_path())
+        self.assertEqual([record["block"] for record in records], [1, 2, 3, 4])
+        self.assertEqual([bool(record.get("failed")) for record in records], [False, True, False, False])
+        self.assertEqual({record["series"] for record in records}, {rows[0]["series"]})
+        self.assertIn("chain 3 of 4", out)
+        self.assertIn("resuming the series %s at chain 3" % rows[0]["series"], out)
+        self.assertEqual([workflow for _, workflow, _, _ in lab.posts], ["ondemand.yaml", "teardown.yaml", "cleanup.yaml"] * 2)
+
+    def test_resume_needs_the_recovered_flag_when_the_last_cleanup_did_not_finish(self):
+        self.stopped_series()
+        lab = self.lab()
+        code, out, err = self.run_main(lab, "--resume")
+        self.assertEqual(code, 2)
+        self.assertTrue("did not finish" in err, "the refusal names the unfinished cleanup")
+        self.assertEqual(lab.posts, [])
+
+    def test_a_finished_chain_resumes_without_a_flag_and_recovered_is_refused(self):
+        self.assertEqual(self.run_main(self.lab(), "--repeat", "2")[0], 0)
+        lab = self.lab()
+        code, out, err = self.run_main(lab, "--resume", "--recovered", "--check")
+        self.assertEqual(code, 2)
+        self.assertTrue("only for a series whose last cleanup did not finish" in err, "the flag is refused")
+        code, out, err = self.run_main(lab, "--resume", "--check")
+        self.assertEqual((code, lab.posts), (0, []))
+        self.assertTrue("at chain 3" in out and "nothing was dispatched" in out, "the check names the next chain")
+
+    def test_resume_refuses_a_series_whose_last_chain_did_not_succeed(self):
+        self.assertEqual(self.run_main(self.lab(p2="failure"))[0], 1)
+        lab = self.lab()
+        code, out, err = self.run_main(lab, "--resume", "--recovered")
+        self.assertEqual(code, 2)
+        self.assertTrue("decide what to do" in err, "a failed chain is the author's decision")
+        self.assertEqual(lab.posts, [])
+
+    def test_resume_without_rows_or_with_blocks_out_of_order_is_refused(self):
+        for text, message in (("", "nothing to resume"), ('{"block": 1}\n{"block": 3}\n', "not 1 to 2 in order")):
+            with self.subTest(message=message):
+                self.results.write_text(text)
+                self.housekeeping_path().write_text("")
+                lab = self.lab()
+                code, out, err = self.run_main(lab, "--resume")
+                self.assertEqual((code, lab.posts), (2, []))
+                self.assertTrue(message in err, "the refusal says why")
+
+    def test_resume_without_a_results_file_is_refused(self):
+        lab = self.lab()
+        code, out, err = self.run_main(lab, "--resume")
+        self.assertEqual((code, lab.posts), (2, []))
+        self.assertTrue("cannot read" in err, "the missing file is named")
+
+    def test_recovered_goes_with_resume(self):
+        with self.assertRaises(SystemExit) as caught, contextlib.redirect_stderr(io.StringIO()):
+            self.run_main(self.lab(), "--recovered")
+        self.assertEqual(caught.exception.code, 2)
 
 
 class PartsTests(unittest.TestCase):
