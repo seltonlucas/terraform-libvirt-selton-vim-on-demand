@@ -47,7 +47,7 @@ flowchart LR
 | Document | Workflow | Read it when |
 |---|---|---|
 | [Setup](docs/setup.md) | | You prepare a host, accounts, secrets and variables. |
-| [Pipeline](docs/pipeline.md) | `ODIM VIM provisioning` | You run or debug the pipeline: inputs, stages, gate, profiles, handoff, artifacts. |
+| [Pipeline](docs/pipeline.md) | `ODIM VIM provisioning` | You run or debug the pipeline: inputs, stages, gate, profiles, chain series, handoff, artifacts. |
 | [Cores](docs/cores.md) | | You hand a cluster to a core or add a core. |
 | [Cleanup](docs/cleanup.md) | `ODIM VM cleanup` | A run left a VM behind. |
 
