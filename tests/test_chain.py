@@ -160,8 +160,11 @@ class Case(unittest.TestCase):
         self.key.write_text(KEY + "\n")
         self.results = self.dir / "results.jsonl"
         sleeper = mock.patch("time.sleep")
-        sleeper.start()
+        self.sleep = sleeper.start()
         self.addCleanup(sleeper.stop)
+        pause = mock.patch.object(chain, "HOUSEKEEPING_PAUSE_S", 123)
+        pause.start()
+        self.addCleanup(pause.stop)
 
     def lab(self, **options):
         return Lab(self, **options)
@@ -179,6 +182,10 @@ class Case(unittest.TestCase):
 
     def housekeeping_path(self):
         return self.results.with_suffix(".housekeeping.jsonl")
+
+    def pauses(self):
+        """The pauses between housekeeping tries that the runner asked for (123 s here; every other sleep is a polling delay)."""
+        return [call.args[0] for call in self.sleep.call_args_list if call.args == (123,)]
 
 
 class ChainTests(Case):
@@ -330,15 +337,16 @@ class ChainTests(Case):
         self.assertEqual(self.run_main(lab)[0], 1)
         self.assertIn("re-run", self.read(self.results)[0]["evidence"])
 
-    def test_a_failed_teardown_is_run_once_more_then_keeps_the_row_and_stops_before_the_cleanup(self):
+    def test_a_teardown_that_fails_every_try_keeps_the_row_and_stops_before_the_cleanup(self):
         lab = self.lab(teardown="failure")
         code, out, err = self.run_main(lab, "--repeat", "2")
         self.assertEqual(code, 1)
         self.assertEqual(len(self.read(self.results)), 1)
         (record,) = self.read(self.housekeeping_path())
         self.assertEqual((record["failed"], record["teardown_conclusion"], "cleanup_run_id" in record), ("teardown", "failure", False))
-        self.assertEqual([entry["conclusion"] for entry in record["teardown_tries"]], ["failure", "failure"])
-        self.assertEqual([workflow for _, workflow, _, _ in lab.posts], ["ondemand.yaml", "teardown.yaml", "teardown.yaml"])
+        self.assertEqual([entry["conclusion"] for entry in record["teardown_tries"]], ["failure", "failure", "failure"])
+        self.assertEqual([workflow for _, workflow, _, _ in lab.posts], ["ondemand.yaml", "teardown.yaml", "teardown.yaml", "teardown.yaml"])
+        self.assertEqual(self.pauses(), [123, 123], "a pause before each new try, none after the last one")
 
     def test_a_teardown_that_fails_once_is_run_again_and_the_series_goes_on(self):
         lab = self.lab(teardown=["failure", "success"])
@@ -352,20 +360,39 @@ class ChainTests(Case):
         self.assertNotEqual(first["teardown_tries"][0]["run_id"], first["teardown_run_id"])
         self.assertNotIn("teardown_tries", second)
         self.assertEqual(lab.posts[1][3], lab.posts[2][3])
+        self.assertEqual(self.pauses(), [123])
+
+    def test_a_teardown_that_fails_twice_is_run_a_third_time_after_a_pause_each_time(self):
+        lab = self.lab(teardown=["failure", "failure", "success"])
+        code, out, err = self.run_main(lab)
+        self.assertEqual(code, 0)
+        (record,) = self.read(self.housekeeping_path())
+        self.assertEqual([entry["conclusion"] for entry in record["teardown_tries"]], ["failure", "failure", "success"])
+        self.assertEqual((record["teardown_conclusion"], record.get("failed")), ("success", None))
+        self.assertEqual(record["teardown_run_id"], record["teardown_tries"][-1]["run_id"])
+        self.assertEqual([workflow for _, workflow, _, _ in lab.posts], ["ondemand.yaml", "teardown.yaml", "teardown.yaml", "teardown.yaml", "cleanup.yaml"])
+        self.assertEqual(self.pauses(), [123, 123])
+        self.assertTrue("teardown: pausing 123 s before try 3 of 3" in out and "(try 3)" in out and "(try 2)" in out, out)
+
+    def test_a_step_that_succeeds_at_once_is_not_delayed(self):
+        self.assertEqual(self.run_main(self.lab(), "--repeat", "2")[0], 0)
+        self.assertEqual(self.pauses(), [])
 
     def test_a_cleanup_that_fails_once_is_run_again(self):
         lab = self.lab(cleanup=["failure", "success"])
         self.assertEqual(self.run_main(lab)[0], 0)
         (record,) = self.read(self.housekeeping_path())
         self.assertEqual((record["cleanup_conclusion"], record.get("failed"), len(record["cleanup_tries"])), ("success", None, 2))
+        self.assertEqual(self.pauses(), [123])
         self.assertEqual([workflow for _, workflow, _, _ in lab.posts], ["ondemand.yaml", "teardown.yaml", "cleanup.yaml", "cleanup.yaml"])
 
-    def test_a_cleanup_that_fails_twice_stops_the_series(self):
+    def test_a_cleanup_that_fails_every_try_stops_the_series(self):
         lab = self.lab(cleanup="failure")
         self.assertEqual(self.run_main(lab, "--repeat", "2")[0], 1)
         (record,) = self.read(self.housekeeping_path())
-        self.assertEqual((record["failed"], len(record["cleanup_tries"])), ("cleanup", 2))
-        self.assertEqual([workflow for _, workflow, _, _ in lab.posts], ["ondemand.yaml", "teardown.yaml", "cleanup.yaml", "cleanup.yaml"])
+        self.assertEqual((record["failed"], len(record["cleanup_tries"])), ("cleanup", 3))
+        self.assertEqual([workflow for _, workflow, _, _ in lab.posts], ["ondemand.yaml", "teardown.yaml", "cleanup.yaml", "cleanup.yaml", "cleanup.yaml"])
+        self.assertEqual(self.pauses(), [123, 123])
 
     def test_a_dispatch_that_fails_is_not_repeated(self):
         lab = self.lab(post_status=500)
@@ -545,6 +572,12 @@ class ResumeTests(Case):
         with self.assertRaises(SystemExit) as caught, contextlib.redirect_stderr(io.StringIO()):
             self.run_main(self.lab(), "--recovered")
         self.assertEqual(caught.exception.code, 2)
+
+
+class PolicyTests(unittest.TestCase):
+    def test_a_step_is_tried_three_times_with_a_pause_that_outlasts_a_quiet_spell_of_the_api(self):
+        self.assertEqual(chain.HOUSEKEEPING_TRIES, 3)
+        self.assertTrue(120 <= chain.HOUSEKEEPING_PAUSE_S <= 600, chain.HOUSEKEEPING_PAUSE_S)
 
 
 class PartsTests(unittest.TestCase):

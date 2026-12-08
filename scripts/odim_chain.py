@@ -4,9 +4,9 @@ One chain is the workflow ``ODIM VIM provisioning`` with ``core=free5gc``: it bu
 ``Deploy functions``, which deploys free5GC through OSM. A row keeps the job and step times of both runs, the wall
 clock between them and a check of the evidence the two pipelines upload. ``OSM teardown`` (catalogue included) and
 ``ODIM VM cleanup`` follow every chain, so each one starts with no VM, no network service, no VIM account and no
-descriptors. A teardown or cleanup that does not succeed is tried once more. A chain whose P1 or P2 run failed stays as a failed row and the
+descriptors. A teardown or cleanup that does not succeed is tried again after a pause, up to three runs in all. A chain whose P1 or P2 run failed stays as a failed row and the
 series goes on after the lab is emptied; it stops after two failed chains in a row, at a chain without a handoff, with a cancelled run or with
-evidence that does not match, and at a cleanup that fails twice, because the lab may need a look. ``--resume`` continues it in the same files.
+evidence that does not match, and at a teardown or cleanup that fails every try, because the lab may need a look. ``--resume`` continues it in the same files.
 The rows hold only what GitHub reports about the runs and what the pipelines upload; no token is written anywhere.
 """
 import argparse
@@ -37,8 +37,10 @@ P2_PHASES = (
     ("monitor", (NS_STEP,)),
 )
 P1_TIMEOUT_S, P2_TIMEOUT_S, HOUSEKEEPING_TIMEOUT_S = 7200, 4800, 3600
-# A teardown or a cleanup that does not succeed is run once more (the OSM API answers late now and then); a chain itself is never run again.
-HOUSEKEEPING_TRIES = 2
+# A teardown or a cleanup that does not succeed is run again after a pause, up to three runs in all: the OSM API goes quiet for a few minutes now and then
+# (curl exit 28), and two runs 11 s apart both failed once. A chain itself is never run again.
+HOUSEKEEPING_TRIES = 3
+HOUSEKEEPING_PAUSE_S = 180
 # A chain whose P1 or P2 run ended in a plain failure is a result: its row stays, the lab is emptied and the series goes on. Anything else (no handoff,
 # a cancelled or timed-out run, evidence that does not match) stops the series, and so does this many failed chains in a row.
 RECOVERABLE = ("p1_failure", "p2_failure")
@@ -222,8 +224,8 @@ def housekeeping(api, p1_repo, p2_repo, experiment_id):
     """Remove what the chain left: the NS, the cluster registration, the VIM account and the descriptors in OSM, then the VM.
 
     Both workflows fail when something they planned to remove is still there, so a success means the lab is empty again.
-    A step that does not succeed is run once more, because the OSM API answers late now and then (curl exit 28) and a second run only
-    removes what is left; every run of the step stays in the record under ``<step>_tries``. ``failed`` names the step that did not
+    A step that does not succeed is run again after a pause, up to three runs in all, because the OSM API goes quiet for a few minutes now and then
+    (curl exit 28) and a later run only removes what is left; every run of the step stays in the record under ``<step>_tries``. ``failed`` names the step that did not
     succeed in the end, and the later step is not started.
     """
     record = {"experiment_id": experiment_id}
@@ -232,13 +234,16 @@ def housekeeping(api, p1_repo, p2_repo, experiment_id):
     for label, repo, workflow, name, inputs in steps:
         tries = []
         for attempt in range(HOUSEKEEPING_TRIES):
+            if attempt:
+                say("%s: pausing %d s before try %d of %d" % (label, HOUSEKEEPING_PAUSE_S, attempt + 1, HOUSEKEEPING_TRIES))
+                time.sleep(HOUSEKEEPING_PAUSE_S)
             known = run_ids(api, repo)
             started = ex.now_utc()
             dispatch_workflow(api, repo, workflow, "main", inputs)
             run_id = find_named_run(api, repo, name, started, known)
             if run_id is None:
                 raise ex.ExperimentError("the %s run did not appear" % label)
-            say("%s run %d dispatched%s" % (label, run_id, " (second try)" if attempt else ""))
+            say("%s run %d dispatched%s" % (label, run_id, " (try %d)" % (attempt + 1) if attempt else ""))
             final = ex.wait(api, repo, run_id, timeout=HOUSEKEEPING_TIMEOUT_S)
             tries.append((run_id, final))
             if final["conclusion"] == "success":
