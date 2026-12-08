@@ -83,6 +83,18 @@ class OutputTests(unittest.TestCase):
         self.main(str(self.path), "--table", str(table), "--decimal-comma")
         self.assertIn("P1 job & 652{,}0 & 2{,}", table.read_text())
 
+    def test_the_header_row_is_valid_latex_and_no_row_hides_behind_a_comment(self):
+        table = self.dir / "t.tex"
+        for extra in ((), ("--decimal-comma",)):
+            self.main(str(self.path), "--table", str(table), *extra)
+            lines = table.read_text().splitlines()
+            self.assertEqual(lines[3], r" & \textbf{Mean (s)} & \textbf{95 \% CI ($\pm$ s)} \\")
+            for number, line in enumerate(lines[1:], 2):
+                self.assertNotIn("%", line.replace("\\%", ""), "line %d: a bare percent sign makes the rest of the row a comment: %r" % (number, line))
+                self.assertEqual(line.count("{"), line.count("}"), "line %d: unbalanced braces: %r" % (number, line))
+                if "&" in line:
+                    self.assertTrue(line.endswith("\\\\"), "line %d: a row must end with a line break: %r" % (number, line))
+
     def test_the_summary_is_printed_and_nothing_else_is_written(self):
         before = sorted(os.listdir(self.dir))
         code, out, err = self.main(str(self.path))

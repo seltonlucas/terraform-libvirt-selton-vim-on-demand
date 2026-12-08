@@ -74,7 +74,7 @@ def text_summary(result):
 def latex_table(result, decimal_comma=False):
     """A tabular only: the caption, the label and the language of the text around it are the author's."""
     lines = ["%% scripts.odim_chain_report: seconds; mean and 95 %% CI of Student's t over %d chains" % result["counts"]["usable"],
-             "\\begin{tabular}{@{}lcc@{}}", "\\toprule", " & \\textbf{Mean (s)} & \\textbf{95 \\%% CI ($\\pm$ s)} \\\\", "\\midrule"]
+             "\\begin{tabular}{@{}lcc@{}}", "\\toprule", " & \\textbf{Mean (s)} & \\textbf{95 \\% CI ($\\pm$ s)} \\\\", "\\midrule"]
     for index, (_, rows) in enumerate(GROUPS):
         if index:
             lines.append("\\midrule")
