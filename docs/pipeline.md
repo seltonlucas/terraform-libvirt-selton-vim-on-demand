@@ -10,7 +10,7 @@ With the experiment runner, which builds the inputs from a profile ([profiles](#
 python3 -m scripts.odim_experiment --profile clean --repeat 1 --results results.jsonl
 ```
 
-By hand: Actions > `ODIM VIM provisioning` > Run workflow, or a `repository_dispatch` of type `ondemand` with the same names under `client_payload`. Give the VMs as the HCL argument `terraform_variables`, or as a `config` object in the payload, never both. Nothing in the inputs is run as shell code.
+By hand: Actions > `ODIM VIM provisioning` > Run workflow, or a `repository_dispatch` of type `ondemand` with the same names under `client_payload`, `destroy_after` as a JSON boolean ([events](events.md#what-the-bridge-sends)). Give the VMs as the HCL argument `terraform_variables`, or as a `config` object in the payload, never both. Nothing in the inputs is run as shell code.
 
 ```
 config={cp={img="image://<image>.qcow2",nodes=["cp01"],pool="cp",libvirt_disk_path="/var/lib/libvirt/pool/cp",memory="6144",vcpus=4,cluster_user="packer",ssh_authorized_keys=["ssh-ed25519 AAAA... cluster"]}}
