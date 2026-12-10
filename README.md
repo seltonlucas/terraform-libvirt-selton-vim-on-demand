@@ -7,6 +7,7 @@ P1 builds a Kubernetes VM on a libvirt/KVM host from GitHub Actions, waits until
 ```mermaid
 flowchart LR
     operator["Operator or experiment runner"] -->|workflow_dispatch| p1["P1: ODIM VIM provisioning"]
+    mqtt["MQTT event"] -->|"broker, then the bridge"| p1
     p1 -->|"SSH through the jump host"| host["libvirt host: VM with microk8s"]
     p1 -->|"after the readiness gate"| p2["P2: Deploy functions"]
     p2 --> osm["OSM"]
@@ -49,6 +50,7 @@ flowchart LR
 | [Setup](docs/setup.md) | | You prepare a host, accounts, secrets and variables. |
 | [Pipeline](docs/pipeline.md) | `ODIM VIM provisioning` | You run or debug the pipeline: inputs, stages, gate, profiles, chain series, handoff, artifacts. |
 | [Cores](docs/cores.md) | | You hand a cluster to a core or add a core. |
+| [Events](docs/events.md) | `ODIM VIM provisioning` | You start the pipeline from an MQTT message. |
 | [Cleanup](docs/cleanup.md) | `ODIM VM cleanup` | A run left a VM behind. |
 
 ## Repository map and checks
@@ -56,7 +58,7 @@ flowchart LR
 | Path | Content |
 |---|---|
 | `.github/workflows/` | The workflows above, `ODIM guard offline tests` and `Terraform Checks`. |
-| `scripts/` | The tools the workflows call, run as `python3 -m scripts.<name>`. |
+| `scripts/` | Python tools, run as `python3 -m scripts.<name>`: the steps the workflows run and their libraries, and auxiliary tools you run by hand ([which is which](docs/pipeline.md#scripts)). |
 | `provision/guest_provision.sh` | Installs microk8s and the free5GC prerequisites on a clean image. |
 | `cores.json` | The registry of cores. |
 | `images.sha256` | The pinned digests of the guest images. |

@@ -10,7 +10,7 @@ With the experiment runner, which builds the inputs from a profile ([profiles](#
 python3 -m scripts.odim_experiment --profile clean --repeat 1 --results results.jsonl
 ```
 
-By hand: Actions > `ODIM VIM provisioning` > Run workflow, or a `repository_dispatch` of type `ondemand` with the same names under `client_payload`. Give the VMs as the HCL argument `terraform_variables`, or as a `config` object in the payload, never both. Nothing in the inputs is run as shell code.
+By hand: Actions > `ODIM VIM provisioning` > Run workflow, or a `repository_dispatch` of type `ondemand` with the same names under `client_payload`, `destroy_after` as a JSON boolean ([events](events.md#what-the-bridge-sends)). Give the VMs as the HCL argument `terraform_variables`, or as a `config` object in the payload, never both. Nothing in the inputs is run as shell code.
 
 ```
 config={cp={img="image://<image>.qcow2",nodes=["cp01"],pool="cp",libvirt_disk_path="/var/lib/libvirt/pool/cp",memory="6144",vcpus=4,cluster_user="packer",ssh_authorized_keys=["ssh-ed25519 AAAA... cluster"]}}
@@ -149,6 +149,30 @@ With `core` set, P1 dispatches the core's workflow once the gate has passed. The
 ## Artifacts
 
 `readiness-<run id>-<attempt>` holds `metrics/*.json`: `image-fetch.json`, `guest-provisioning.json`, `vim-readiness.json` and `dispatch.json`. It excludes the private context, `config_base64`, the kubeconfig and tokens. The reports name the target IP and node counts: sanitize them before publishing, and export what you need before the repository's retention expires it.
+
+## Scripts
+
+`scripts/` holds the code the workflows run and the tools you run by hand. A Step is called by a workflow, a Library is imported by a step, and an Auxiliary script is neither: no workflow calls it and no step imports it, so the pipeline runs the same without it. Add a row when you add a script: `tests/test_script_roles.py` fails until the roles match the code.
+
+| Script | Role | What it does |
+|---|---|---|
+| `odim_ci.py` | Step | Runs the steps of `ODIM VIM provisioning` ([stages](#stages)). |
+| `odim_reaper.py` | Step | Runs `ODIM VM cleanup`: lists and removes what one group left behind ([cleanup](cleanup.md)). |
+| `odim_context.py` | Library | Turns the event into a private context file, never into shell text. |
+| `odim_cores.py` | Library | Reads `cores.json`, the registry of cores ([cores](cores.md)). |
+| `odim_dispatch.py` | Library | Builds and sends the handoff to a core ([handoff](#handoff)). |
+| `odim_guard.py` | Library | The readiness checks ([readiness gate](#readiness-gate)). |
+| `odim_images.py` | Library | Fetches the images and checks their digests ([image bucket](setup.md#image-bucket)). |
+| `odim_provision.py` | Library | Runs the provisioning script on the target node of a clean image. |
+| `odim_http.py` | Library | The one HTTP opener of the scripts: it follows no redirect. |
+| `odim_experiment.py` | Auxiliary | Dispatches the workflow from a profile, waits and prints a timing table ([run it](#run-it)). |
+| `odim_report.py` | Auxiliary | Summarizes the experiment runner's rows for the two profiles. |
+| `odim_chain.py` | Auxiliary | Runs P1 and P2 as one chain and empties the lab after each ([chain series](#chain-series)). |
+| `odim_chain_report.py` | Auxiliary | Summarizes the chain rows. |
+| `odim_events.py` | Auxiliary | Starts the pipeline from an MQTT message, and sends one ([events](events.md)). |
+| `odim_mqtt.py` | Auxiliary | The MQTT client behind `odim_events.py`. |
+| `odim_profiles.py` | Auxiliary | The image profiles and the inputs a dispatching tool sends ([profiles](#profiles)). |
+| `odim_host_preflight.py` | Auxiliary | The read-only audit of a host ([preflight](setup.md#preflight)). |
 
 ## Troubleshooting
 
