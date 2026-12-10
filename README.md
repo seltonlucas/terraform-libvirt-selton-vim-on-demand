@@ -58,7 +58,7 @@ flowchart LR
 | Path | Content |
 |---|---|
 | `.github/workflows/` | The workflows above, `ODIM guard offline tests` and `Terraform Checks`. |
-| `scripts/` | The tools the workflows call, run as `python3 -m scripts.<name>`. |
+| `scripts/` | Python tools, run as `python3 -m scripts.<name>`: the steps the workflows run and their libraries, and auxiliary tools you run by hand ([which is which](docs/pipeline.md#scripts)). |
 | `provision/guest_provision.sh` | Installs microk8s and the free5GC prerequisites on a clean image. |
 | `cores.json` | The registry of cores. |
 | `images.sha256` | The pinned digests of the guest images. |

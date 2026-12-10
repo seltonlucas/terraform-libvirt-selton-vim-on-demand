@@ -1,6 +1,6 @@
 # Events
 
-An MQTT message can start the pipeline. `scripts/odim_events.py` has two commands: `listen`, the bridge between a broker and GitHub, and `publish`, which stands in for the Monitoring and Automation Manager and sends one event.
+An MQTT message can start the pipeline. `scripts/odim_events.py` has two commands: `listen`, the bridge between a broker and GitHub, and `publish`, which stands in for the Monitoring and Automation Manager and sends one event. Both are auxiliary ([scripts](pipeline.md#scripts)): the pipeline starts without them.
 
 GitHub Actions cannot subscribe to a broker, so a process has to listen and call the API. The bridge turns a valid event into a `repository_dispatch` of type `ondemand`, the trigger `ODIM VIM provisioning` already has ([run it](pipeline.md#run-it)).
 
