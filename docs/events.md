@@ -24,7 +24,7 @@ python3 -m scripts.odim_events publish --event horizontal-scaling   # terminal 3
 
 ## Dispatch for real
 
-Add `--send`. A sent event starts a real run of `ODIM VIM provisioning`. The token comes from `--token-file` (mode 600, one `GITHUB_ACTIONS_TOKEN=` entry) and is read only with `--send`. For this endpoint GitHub asks a fine-grained token for the repository permission `Contents: write` ([Create a repository dispatch event](https://docs.github.com/en/rest/repos/repos#create-a-repository-dispatch-event)); `Actions: write`, which `workflow_dispatch` needs, is not enough.
+Add `--send`. A sent event starts a real run of `ODIM VIM provisioning`. The token comes from `--token-file` (mode 600, one `GITHUB_ACTIONS_TOKEN=` entry) and is read only with `--send`. For this endpoint GitHub asks a fine-grained token for the repository permission `Contents: write` ([Create a repository dispatch event](https://docs.github.com/en/rest/repos/repos#create-a-repository-dispatch-event)); `Actions: write`, which `workflow_dispatch` needs, is not enough. Without it GitHub answers 403 and the decision is `rejected`.
 
 ```bash
 python3 -m scripts.odim_events listen --send
