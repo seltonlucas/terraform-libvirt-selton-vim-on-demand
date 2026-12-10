@@ -12,7 +12,7 @@ The topic is named after the first message of Pipeline 1, `config-vim.request(re
 
 ## Try it without GitHub
 
-`listen` shows the request and sends nothing unless `--send` is given. It needs an SSH public key that the VM would accept (`--public-key-file`) and a broker. Mosquitto 2 started without a configuration accepts local clients only, which is enough here. Wait for the `listening` line before you publish: nothing is retained, so an event sent earlier is lost.
+`listen` shows the request and sends nothing unless `--send` is given. It needs the cluster user's SSH public key (`--public-key-file`) and a broker. Mosquitto 2 started without a configuration accepts local clients only, which is enough here. Wait for the `listening` line before you publish: nothing is retained, so an event sent earlier is lost.
 
 ```bash
 mosquitto                                                           # terminal 1
@@ -79,7 +79,7 @@ The inputs of [the experiment runner](pipeline.md#inputs), built from the event 
 | `--event`, `--event-id`, `--profile`, `--node`, `--pool`, `--memory`, `--vcpus`, `--core` | publish | as the example | One option for each field of the message. |
 | `--send` | listen | off | Dispatch for real. |
 | `--repo` | listen | `seltonlucas/terraform-libvirt-selton-vim-on-demand` | The repository that receives the dispatch. |
-| `--public-key-file` | listen | `~/.ssh/id_ed25519.pub` | The key the VM accepts. |
+| `--public-key-file` | listen | `~/.ssh/id_ed25519_odim_cluster.pub` | The key the VM accepts: the public half of the secret `CLUSTER_SSH_KEY` ([secrets](setup.md#secrets)). |
 | `--token-file` | listen | `~/.config/odim/github-actions.env` | The token for `--send`. |
 | `--api-url` | listen | `https://api.github.com` | Only that, or a server on 127.0.0.1 for tests. |
 | `--state-file` | listen | `~/.local/state/odim/events.jsonl` | The ledger. |

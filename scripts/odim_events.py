@@ -507,7 +507,7 @@ def build_parser():
     listen = commands.add_parser("listen", parents=[shared], help="subscribe and turn each valid event into a repository_dispatch")
     listen.add_argument("--send", action="store_true", help="really dispatch; without it the request is only shown")
     listen.add_argument("--repo", default=odim_chain.P1_REPO)
-    listen.add_argument("--public-key-file", default=str(Path.home() / ".ssh/id_ed25519.pub"), help="the key the VM accepts")
+    listen.add_argument("--public-key-file", default=str(Path.home() / ".ssh/id_ed25519_odim_cluster.pub"), help="the key the VM accepts: the public half of CLUSTER_SSH_KEY")
     listen.add_argument("--token-file", default=str(Path.home() / ".config/odim/github-actions.env"), help="read only with --send")
     listen.add_argument("--api-url", default="https://api.github.com")
     listen.add_argument("--state-file", default=str(Path.home() / ".local/state/odim/events.jsonl"))

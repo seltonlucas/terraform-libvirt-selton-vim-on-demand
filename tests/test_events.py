@@ -893,8 +893,19 @@ class CliTests(unittest.TestCase):
         self.assertIn("publish", done.stdout)
 
 
-if __name__ == "__main__":
-    unittest.main()
+class DefaultKeyTests(unittest.TestCase):
+    """By default the VM accepts the key the two runners send: the public half of CLUSTER_SSH_KEY, which the readiness gate logs in with."""
+
+    def runner_default(self, script):
+        source = (ROOT / "scripts" / script).read_text(encoding="utf-8")
+        found = re.findall(r'"--pubkey-file", default=str\(Path\.home\(\) / "([^"]+)"\)', source)
+        self.assertEqual(len(found), 1, script)
+        return str(Path.home() / found[0])
+
+    def test_the_default_key_is_the_one_the_runners_send(self):
+        runners = {self.runner_default("odim_experiment.py"), self.runner_default("odim_chain.py")}
+        self.assertEqual(len(runners), 1, "the runners disagree")
+        self.assertEqual({events.build_parser().parse_args(["listen"]).public_key_file}, runners)
 
 
 EVENTS_DOC = ROOT / "docs" / "events.md"
@@ -987,3 +998,7 @@ class EventsDocumentationTests(unittest.TestCase):
     def test_the_doc_says_the_flags_are_booleans_and_where_the_ledger_is_not_written(self):
         for text in ("JSON boolean", "A dry run does not write"):
             self.assertTrue(text in self.doc, "missing in docs/events.md: " + text)
+
+
+if __name__ == "__main__":
+    unittest.main()
