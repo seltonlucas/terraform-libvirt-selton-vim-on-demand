@@ -72,6 +72,7 @@ flowchart LR
 | Repository | Role |
 |---|---|
 | `<owner>/free5gc-osm` | P2: deploys free5GC through OSM and tears it down. |
+| `<owner>/openairinterface-osm` | P2: deploys the OAI 5G core through OSM and tears it down. |
 | `<owner>/packer_free5gc` | Builds the prebuilt image. |
 | `<owner>/terraform-libvirt-selton-kubernetes` | Terraform module for the VM, pinned in `main.tf`. |
 | `<owner>/terraform-libvirt-selton-groundwork` | Terraform module for the pool and network, loaded by the module above. |
