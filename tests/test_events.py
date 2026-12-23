@@ -976,7 +976,7 @@ class EventsDocumentationTests(unittest.TestCase):
 
     def test_the_rows_that_list_a_choice_list_exactly_the_choices_of_the_code(self):
         self.assertEqual(sorted(re.findall(r"`([a-z-]+)`", self.row("The message", "event"))), sorted(events.EVENTS))
-        self.assertEqual(sorted(re.findall(r"`([a-z]+)`", self.row("The message", "resources.profile"))), sorted(odim_profiles.PROFILES))
+        self.assertEqual(sorted(re.findall(r"`([a-z-]+)`", self.row("The message", "resources.profile"))), sorted(odim_profiles.PROFILES))
         self.assertTrue(events.TOPIC in self.section("The message"), "the topic is not named where the message is described")
 
     def test_the_property_counts_the_doc_names_are_the_requests(self):

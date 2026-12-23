@@ -41,7 +41,7 @@ Topic `odim/config-vim/request`, QoS 1, not retained, one JSON object of at most
 | `event_id` | 8 to 48 characters of `A-Za-z0-9._-`, starting with a letter or digit, new for every event | `experiment_id` `mqtt-<event_id>`, so the run is `ODIM-VIM-mqtt-<event_id>` |
 | `event` | `handover`, `horizontal-scaling` or `service-migration` | Logged. The kind is recorded, not interpreted. |
 | `issued_at` | UTC as `YYYY-MM-DDTHH:MM:SSZ`, the time of sending; at most `--max-age-s` old and 60 s ahead | |
-| `resources.profile` | `clean` or `prebuilt` ([profiles](pipeline.md#profiles)) | The image and `provision_guest` |
+| `resources.profile` | `clean`, `prebuilt` or `prebuilt-oai` ([profiles](pipeline.md#profiles)) | The image and `provision_guest` |
 | `resources.nodes` | one name, `[a-z][a-z0-9-]{0,30}` | `nodes` of the Terraform `config` |
 | `resources.pool` | the same pattern | The Terraform group: `pool`, `cluster_name` |
 | `resources.memory` | MiB, 1024 to 65536 | `memory` |

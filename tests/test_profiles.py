@@ -19,6 +19,15 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(data["provision_guest"], "false")
         self.assertIn('img="image://odim-packer-focal-20261130.qcow2"', data["terraform_variables"])
 
+    def test_prebuilt_oai_uses_the_oai_image_and_does_not_provision(self):
+        data = self.inputs("prebuilt-oai")
+        self.assertEqual(data["provision_guest"], "false")
+        self.assertIn('img="image://odim-packer-focal-oai-20261223.qcow2"', data["terraform_variables"])
+
+    def test_prebuilt_oai_differs_from_prebuilt_only_in_the_image(self):
+        norm = lambda d: dict(d, terraform_variables=d["terraform_variables"].replace("odim-packer-focal-oai-20261223", "IMG").replace("odim-packer-focal-20261130", "IMG"))
+        self.assertEqual(norm(self.inputs("prebuilt-oai")), norm(self.inputs("prebuilt")))
+
     def test_both_profiles_differ_only_in_image_and_provisioning(self):
         clean, prebuilt = self.inputs("clean"), self.inputs("prebuilt")
         norm = lambda d: dict(d, terraform_variables=d["terraform_variables"].replace("odim-jammy-20261109-qga", "IMG").replace("odim-packer-focal-20261130", "IMG"), provision_guest="")
