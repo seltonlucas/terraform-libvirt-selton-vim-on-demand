@@ -27,6 +27,9 @@ class RegistryTests(unittest.TestCase):
     def test_the_shipped_registry_has_free5gc_on_main(self):
         self.assertEqual(cores.resolve("free5gc"), {"repository": "seltonlucas/free5gc-osm", "workflow": "deploy.yaml", "ref": "main", "token_secret": "FREE5GC_DISPATCH_TOKEN"})
 
+    def test_the_shipped_registry_has_oai_on_main(self):
+        self.assertEqual(cores.resolve("oai"), {"repository": "seltonlucas/openairinterface-osm", "workflow": "deploy.yaml", "ref": "main", "token_secret": "OAI_DISPATCH_TOKEN"})
+
     def test_each_core_resolves_to_its_own_repository(self):
         path = write(GOOD)
         self.assertEqual(cores.resolve("open5gs", path)["repository"], "owner/open5gs-osm")

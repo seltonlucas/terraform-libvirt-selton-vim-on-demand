@@ -5,6 +5,12 @@
       "workflow": "deploy.yaml",
       "ref": "main",
       "token_secret": "FREE5GC_DISPATCH_TOKEN"
+    },
+    "oai": {
+      "repository": "seltonlucas/openairinterface-osm",
+      "workflow": "deploy.yaml",
+      "ref": "main",
+      "token_secret": "OAI_DISPATCH_TOKEN"
     }
   }
 }
