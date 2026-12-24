@@ -1,10 +1,12 @@
 # Image profiles for the on-demand VIM pipeline: the same VM request, with the image either prepared in
-# advance (prebuilt) or provisioned after boot (clean). Builds the workflow_dispatch inputs only.
+# advance (prebuilt) or provisioned after boot (clean); prebuilt-oai is prebuilt with the OAI core's container
+# images preloaded. Builds the workflow_dispatch inputs only.
 import re
 
 PROFILES = {
     "clean": {"image": "odim-jammy-20261109-qga.qcow2", "provision_guest": True},
     "prebuilt": {"image": "odim-packer-focal-20261130.qcow2", "provision_guest": False},
+    "prebuilt-oai": {"image": "odim-packer-focal-oai-20261223.qcow2", "provision_guest": False},
 }
 KEY = re.compile(r"ssh-ed25519 [A-Za-z0-9+/]{68}( [A-Za-z0-9._@-]{1,64})?")
 NAME = re.compile(r"[a-z][a-z0-9-]{0,30}")

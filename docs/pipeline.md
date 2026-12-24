@@ -82,7 +82,7 @@ The deadline is `readiness_timeout_s`, on a monotonic clock, and every query is 
 
 ## Profiles
 
-`scripts/odim_profiles.py` defines two profiles. They differ only in the image and in whether the node is provisioned after boot.
+`scripts/odim_profiles.py` defines three profiles. `clean` and `prebuilt` differ only in the image and in whether the node is provisioned after boot; `prebuilt-oai` is `prebuilt` with the OAI core's container images in the image.
 
 | | `clean` | `prebuilt` |
 |---|---|---|
@@ -91,6 +91,8 @@ The deadline is `readiness_timeout_s`, on a monotonic clock, and every query is 
 | One-off cost | none | an image build, about 13 minutes and 3 GB |
 | Identity | fresh | hostname, machine-id and SSH host keys baked in |
 | Reproducibility | versions pinned in the script, apt packages float | fixed at build time |
+
+`prebuilt-oai` boots `odim-packer-focal-oai-20261223.qcow2`, the same Packer build with the 15 container images of the OAI core pulled into microk8s at build time (`preload_images_file` of the Packer repository, list `oai/oai-5g-basic/images.txt` of `openairinterface-osm`), so a deploy with `core=oai` pulls no image. It is 4.68 GB against 3.15 GB, so the apply transfers 1.53 GB more. The image keeps the digests it preloaded in `/etc/odim/preloaded-images.txt`.
 
 `provision/guest_provision.sh` installs microk8s `1.26/stable` with the addons `storage`, `community`, `dns`, `multus`, `ingress` and `helm3`, applies the forwarding and sysctl settings the UPF needs, and builds gtp5g from `v0.9.16` for the running kernel (UPF `v4.0.0` loads only with gtp5g from 0.9.5 up to, not including, 0.10.0). It can be re-run. `MICROK8S_CHANNEL`, `GTP5G_TAG`, `ADDONS` and `FALLBACK_MIRROR` override its defaults; the mirror replaces `archive.ubuntu.com` when that does not answer over HTTP.
 
