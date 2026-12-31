@@ -1,5 +1,5 @@
 module "kubernetes" {
-  source   = "git::https://github.com/seltonlucas/terraform-libvirt-selton-kubernetes.git?ref=0.0.3"
+  source   = "git::https://github.com/seltonlucas/terraform-libvirt-selton-kubernetes.git?ref=0.0.4"
   for_each = var.config
 
 
