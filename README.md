@@ -95,7 +95,7 @@ No providers.
 
 | Name | Source | Version |
 |------|--------|---------|
-| <a name="module_kubernetes"></a> [kubernetes](#module\_kubernetes) | git::https://github.com/seltonlucas/terraform-libvirt-selton-kubernetes.git | 0.0.3 |
+| <a name="module_kubernetes"></a> [kubernetes](#module\_kubernetes) | git::https://github.com/seltonlucas/terraform-libvirt-selton-kubernetes.git | 0.0.4 |
 
 ## Resources
 

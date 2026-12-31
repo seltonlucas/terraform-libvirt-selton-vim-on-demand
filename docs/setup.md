@@ -10,6 +10,7 @@ Each row blocked a VM from starting or from being reached when it was missing.
 |---|---|
 | Network | A bridge `br0` that carries the host address, with the physical NIC as its only member, and DHCP on that bridge. The libvirt network driver is installed: the module creates `bridge` mode networks. |
 | `systemd-machined` | Not masked. libvirt registers every domain with it. |
+| `libvirtd` at boot | `sudo systemctl add-wants multi-user.target libvirtd.service`. The module marks every VM to start with its host, but libvirt does that when it starts itself, and with its sockets alone it waits for the first connection. |
 | AppArmor | The line `/var/lib/libvirt/pool/** rwk,` in `/etc/apparmor.d/local/abstractions/libvirt-qemu`. Without it QEMU fails with `Permission denied` and no audit denial. No reload is needed. |
 | Storage | `/var/lib/libvirt/pool` exists with free space for a 40 GiB thin volume per node. The provider creates the pool directories. |
 | Guest agent | The image contains and starts `qemu-guest-agent`. In bridge mode libvirt runs no DHCP, so the address is read through the agent. The vendor Jammy image has none. |
